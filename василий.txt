@@ -1,5 +1,4 @@
--- PiThub YBA v57.2 — STEALTH EDITION + SERVER HOP
--- low-detect farm + auto-rejoin + state persistence + server hop
+-- PiThub YBA v57.3 — STEALTH EDITION + SERVER HOP + AUTO SKIP MENU + MOBILE SCROLL UI
 -- baby's build. 6767.
 
 local function safeRun(n, fn)
@@ -13,7 +12,7 @@ print("[PiThub] Executor:", pcall(identifyexecutor) and identifyexecutor() or "?
 safeRun("wait", function()
     local w = 0
     while not game:IsLoaded() and w < 10 do task.wait(0.5); w = w + 0.5 end
-    task.wait(2)
+    task.wait(1.5)
 end)
 
 local _ISPAWN = string.char(73,116,101,109,83,112,97,119,110)
@@ -36,15 +35,15 @@ local PiThub = { CONFIG = {
     AUTO_SELL           = false,
     AUTO_BUY_LUCKY      = false,
     AUTO_EXECUTE        = false,
+    AUTO_SKIP_MENU      = true,   -- v57.3: авто-скип стартового меню YBA
     ESP_ENABLED         = false,
     ANTI_AFK            = true,
     AUTO_RECONNECT      = true,
     AUTO_REJOIN         = true,
     STATE_PERSIST       = true,
-    -- v57.2: server hop
     SERVER_HOP_ENABLED  = true,
-    HOP_TIMEOUT         = 10,   -- сек без пикапа → hop
-    HOP_EMPTY_TIMEOUT   = 5,    -- сек без предметов → hop
+    HOP_TIMEOUT         = 10,
+    HOP_EMPTY_TIMEOUT   = 5,
     MAX_TARGETS         = 6,
     TP_OFFSET           = Vector3.new(0, 4, 0),
     WAIT_BEFORE_ITEM    = 0.22,
@@ -108,6 +107,7 @@ local function jitter() return CFG.JITTER_MIN + math.random() * (CFG.JITTER_MAX 
 local function now() local ok, t = pcall(tick); return ok and t or os.clock() end
 local function hj(mean, spread) return mean + (math.random() + math.random() + math.random() - 1.5) * spread end
 
+-- ============ STATE PERSIST ============
 local STATE_FILE = "pithub_v57_state.json"
 local function saveState()
     if not CFG.STATE_PERSIST or not writefile then return end
@@ -131,19 +131,16 @@ local function loadState()
                     CFG[k] = v; restored = restored + 1
                 end
             end
-            log("state restored:", restored, "keys | farm=" .. tostring(CFG.AUTO_FARM),
-                "sell=" .. tostring(CFG.AUTO_SELL), "esp=" .. tostring(CFG.ESP_ENABLED))
+            log("state restored:", restored, "keys")
         end
     end)
 end
 
+-- ============ AUTO REJOIN + QUEUE ============
 local rejoin = { kickHooked = false, queueSupported = false, disconnectDetected = false }
 
 local function queueReload()
-    if not _REJOIN_URL or _REJOIN_URL == "" then
-        log("REJOIN: URL empty — skip queue")
-        return false
-    end
+    if not _REJOIN_URL or _REJOIN_URL == "" then return false end
     local loader = 'loadstring(game:HttpGet("' .. _REJOIN_URL .. '"))()'
     local ok = false
     pcall(function() if queue_on_teleport then queue_on_teleport(loader); ok = true end end)
@@ -163,9 +160,7 @@ pcall(function()
         saveState(); queueReload()
         if CFG.AUTO_REJOIN then
             pcall(function() TeleportService:Teleport(game.PlaceId, LP) end)
-            task.delay(1.5, function()
-                pcall(function() TeleportService:Teleport(game.PlaceId, LP) end)
-            end)
+            task.delay(1.5, function() pcall(function() TeleportService:Teleport(game.PlaceId, LP) end) end)
             return
         end
         return oldKick(self, msg)
@@ -178,7 +173,6 @@ pcall(function()
     LP.AncestryChanged:Connect(function(child, parent)
         if child == LP and parent == nil and not rejoin.disconnectDetected then
             rejoin.disconnectDetected = true
-            log("DISCONNECT — save + queue")
             saveState(); queueReload()
         end
     end)
@@ -192,7 +186,72 @@ pcall(function()
     end)
 end)
 
--- ============ SERVER HOP (v57.2) ============
+-- ============ AUTO SKIP MENU (v57.3) ============
+local skipState = { clicked = 0, lastClick = 0 }
+
+local function isVisibleGui(g)
+    if not g or not g.Parent then return false end
+    local cur = g
+    while cur and cur ~= game do
+        if cur:IsA("GuiObject") and not cur.Visible then return false end
+        cur = cur.Parent
+    end
+    return true
+end
+
+local function clickGuiButton(btn)
+    if not btn or not btn.Parent then return false end
+    if firesignal then
+        local ok = pcall(function() firesignal(btn.MouseButton1Click) end)
+        if ok then return true end
+    end
+    if getconnections then
+        local ok, conns = pcall(getconnections, btn.MouseButton1Click)
+        if ok and conns and #conns > 0 then
+            local ok2 = pcall(function() conns[1].Function(conns[1].Function) end)
+            if ok2 then return true end
+        end
+    end
+    pcall(function() btn.Activated:Fire() end)
+    return true
+end
+
+local SKIP_KEYWORDS = {
+    "play", "start", "enter", "continue", "skip", "ok", "join",
+    "select", "spawn", "ready", "next", "confirm", "done",
+    "играть", "начать", "пропустить", "далее", "войти", "ок", "выбрать",
+}
+
+local function skipMenuTick()
+    if not CFG.AUTO_SKIP_MENU then return end
+    if now() - skipState.lastClick < 0.35 then return end
+    local pg = LP:FindFirstChild("PlayerGui")
+    if not pg then return end
+    for _, d in ipairs(pg:GetDescendants()) do
+        if (d:IsA("TextButton") or d:IsA("ImageButton")) and isVisibleGui(d) then
+            local txt = ((d.Text or "") .. " " .. (d.Name or "")):lower()
+            for _, kw in ipairs(SKIP_KEYWORDS) do
+                if txt:find(kw, 1, true) then
+                    if clickGuiButton(d) then
+                        skipState.clicked = skipState.clicked + 1
+                        skipState.lastClick = now()
+                        log("SKIP MENU: clicked", d.Name, "(" .. tostring(d.Text) .. ")")
+                        return
+                    end
+                end
+            end
+        end
+    end
+end
+
+task.spawn(function()
+    while true do
+        task.wait(0.45)
+        pcall(skipMenuTick)
+    end
+end)
+
+-- ============ SERVER HOP ============
 local hopState = { lastPickupAt = now(), emptySince = nil, hopInProgress = false, hopCount = 0 }
 
 local function serverHop(reason)
@@ -203,14 +262,11 @@ local function serverHop(reason)
     log("SERVER HOP #" .. hopState.hopCount .. ":", reason)
     saveState()
     queueReload()
-    pcall(function()
-        TeleportService:Teleport(game.PlaceId, LP)
-    end)
-    task.delay(5, function()
-        hopState.hopInProgress = false
-    end)
+    pcall(function() TeleportService:Teleport(game.PlaceId, LP) end)
+    task.delay(5, function() hopState.hopInProgress = false end)
 end
 
+-- ============ BYPASS ============
 local bypassFlags = { ret = false, mag = false }
 
 pcall(function()
@@ -253,6 +309,7 @@ end)
 local bypassActive = bypassFlags.ret or bypassFlags.mag
 log("BYPASS:", bypassActive and "ACTIVE" or "INACTIVE")
 
+-- ============ STATE ============
 _G.PiHubState = "idle"; _G.PiHubStateTime = 0
 local function setState(s) _G.PiHubState = s; _G.PiHubStateTime = tick() end
 local function getState()
@@ -262,6 +319,7 @@ end
 local function tryEnter(s) if getState() ~= "idle" then return false end setState(s); return true end
 local function leaveState(s) if _G.PiHubState == s then setState("idle") end end
 
+-- ============ CACHE ============
 local itemCache = {}; local itemContainer = nil
 local KEYWORDS = {"arrow","rokakaka","coin","diamond","ball","rib","heart","arm","pelvis","corpse","blood","bottle","mysterious","lucky","redeemed","scroll","diary","clacker","mask","ancient","candy","present","headband","glove","umbrella","hat"}
 local function isItem(n) if not n then return false end local l = n:lower() for _, k in ipairs(KEYWORDS) do if l:find(k) then return true end end return false end
@@ -593,7 +651,6 @@ function PiThub.farmTick()
     leaveState("farming")
 end
 
--- ============ SERVER HOP MONITOR (v57.2) ============
 task.spawn(function()
     while true do
         task.wait(1)
@@ -626,6 +683,7 @@ task.spawn(function()
     end
 end)
 
+-- ============ ESP ============
 local espD = {}
 local function removeE(k) local e = espD[k] if not e then return end pcall(function() e.box:Remove() end) pcall(function() e.name:Remove() end) pcall(function() e.dist:Remove() end) espD[k] = nil end
 local function clearE() for k in pairs(espD) do removeE(k) end end
@@ -664,61 +722,91 @@ local function updateESP()
             local sz = math.clamp(5000 / math.max(d, 10), 16, 80); local c = espCol(it.cleanName or it.name)
             e.box.Size = Vector2.new(sz, sz); e.box.Position = Vector2.new(sc.X - sz/2, sc.Y - sz/2); e.box.Color = c; e.box.Visible = true
             e.name.Text = it.cleanName or it.name; e.name.Position = Vector2.new(sc.X, sc.Y - sz/2 - 18); e.name.Color = c; e.name.Visible = true
-            e.dist.Text = string.format("[%dm]", math.floor(d)); e.dist.Position = Vector2.new(sc.X, sc.Y + sz/2 + 4); e.dist.Visible = true
+            e.dist.Text = string.format("[%dm]", math.floor(d)); e.dist.Position = Vector2.new(sc.X, sc.Y + sz/4); e.dist.Visible = true
         end
     end
 end
 
+-- ============ COMPACT MOBILE SCROLL UI (v57.3) ============
 local function glass(p, sz, pos, r)
-    local f = Instance.new("Frame"); f.Size = sz; f.Position = pos; f.BackgroundColor3 = Color3.fromRGB(16,14,24); f.BackgroundTransparency = 0.25; f.BorderSizePixel = 0; f.Parent = p
-    Instance.new("UICorner", f).CornerRadius = UDim.new(0, r or 14)
+    local f = Instance.new("Frame"); f.Size = sz; f.Position = pos; f.BackgroundColor3 = Color3.fromRGB(16,14,24); f.BackgroundTransparency = 0.2; f.BorderSizePixel = 0; f.Parent = p
+    Instance.new("UICorner", f).CornerRadius = UDim.new(0, r or 12)
     local g = Instance.new("UIGradient", f); g.Color = ColorSequence.new({ ColorSequenceKeypoint.new(0, Color3.fromRGB(36,30,56)), ColorSequenceKeypoint.new(1, Color3.fromRGB(8,6,14)) }); g.Rotation = 90
-    local s = Instance.new("UIStroke", f); s.Color = Color3.fromRGB(120,90,210); s.Thickness = 1.2; s.Transparency = 0.35
+    local s = Instance.new("UIStroke", f); s.Color = Color3.fromRGB(120,90,210); s.Thickness = 1; s.Transparency = 0.35
     return f
 end
+
 function PiThub.buildUI()
     if not LP then return end
     local pg = LP:WaitForChild("PlayerGui", 10); if not pg then return end
     local gui = Instance.new("ScreenGui"); gui.Name = "PiThubYBA"; gui.ResetOnSpawn = false; gui.IgnoreGuiInset = true; gui.DisplayOrder = 999; gui.Parent = pg
 
-    local pit = Instance.new("Frame"); pit.Size = UDim2.new(0, 56, 0, 56); pit.Position = UDim2.new(0, 20, 0.5, -28); pit.BackgroundColor3 = Color3.fromRGB(50,25,90); pit.BorderSizePixel = 0; pit.Parent = gui
+    local pit = Instance.new("Frame"); pit.Size = UDim2.new(0, 48, 0, 48); pit.Position = UDim2.new(0, 14, 0.5, -24); pit.BackgroundColor3 = Color3.fromRGB(50,25,90); pit.BorderSizePixel = 0; pit.Parent = gui
     Instance.new("UICorner", pit).CornerRadius = UDim.new(0, 8)
-    local pgl = Instance.new("UIStroke", pit); pgl.Color = Color3.fromRGB(160,100,255); pgl.Thickness = 6; pgl.Transparency = 0.7
-    local ptxt = Instance.new("TextLabel"); ptxt.Text = "PIT"; ptxt.Size = UDim2.new(1,0,1,0); ptxt.BackgroundTransparency = 1; ptxt.TextColor3 = Color3.fromRGB(220,160,255); ptxt.Font = Enum.Font.GothamBlack; ptxt.TextSize = 18; ptxt.Parent = pit
+    local pgl = Instance.new("UIStroke", pit); pgl.Color = Color3.fromRGB(160,100,255); pgl.Thickness = 5; pgl.Transparency = 0.7
+    local ptxt = Instance.new("TextLabel"); ptxt.Text = "PIT"; ptxt.Size = UDim2.new(1,0,1,0); ptxt.BackgroundTransparency = 1; ptxt.TextColor3 = Color3.fromRGB(220,160,255); ptxt.Font = Enum.Font.GothamBlack; ptxt.TextSize = 16; ptxt.Parent = pit
 
-    local frame = glass(gui, UDim2.new(0, 370, 0, 610), UDim2.new(0.5, -185, 0.5, -305), 16); frame.Visible = false
-    local title = Instance.new("TextLabel"); title.Text = "PiThub"; title.Size = UDim2.new(1, -40, 0, 40); title.Position = UDim2.new(0, 20, 0, 8); title.BackgroundTransparency = 1; title.TextColor3 = Color3.new(1,1,1); title.Font = Enum.Font.GothamBlack; title.TextSize = 22; title.TextXAlignment = Enum.TextXAlignment.Left; title.Parent = frame
-    local sub = Instance.new("TextLabel"); sub.Text = "YBA · v57.2 · stealth + rejoin + hop"; sub.Size = UDim2.new(0, 320, 0, 16); sub.Position = UDim2.new(0, 20, 0, 46); sub.BackgroundTransparency = 1; sub.TextColor3 = Color3.fromRGB(150,130,200); sub.Font = Enum.Font.Gotham; sub.TextSize = 11; sub.TextXAlignment = Enum.TextXAlignment.Left; sub.Parent = frame
-    local close = Instance.new("TextButton"); close.Size = UDim2.new(0, 30, 0, 30); close.Position = UDim2.new(1, -40, 0, 12); close.BackgroundTransparency = 1; close.Text = "×"; close.TextColor3 = Color3.fromRGB(240,100,100); close.Font = Enum.Font.GothamBlack; close.TextSize = 22; close.Parent = frame
+    local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(400, 700)
+    local frameW = math.clamp(vp.X - 40, 260, 320)
+    local frameH = math.clamp(vp.Y - 140, 300, 430)
+    local frame = glass(gui, UDim2.new(0, frameW, 0, frameH), UDim2.new(0.5, -frameW/2, 0.5, -frameH/2), 14); frame.Visible = false
+
+    local header = Instance.new("Frame"); header.Size = UDim2.new(1, 0, 0, 52); header.BackgroundTransparency = 1; header.Parent = frame
+    local title = Instance.new("TextLabel"); title.Text = "PiThub"; title.Size = UDim2.new(1, -46, 0, 24); title.Position = UDim2.new(0, 14, 0, 6); title.BackgroundTransparency = 1; title.TextColor3 = Color3.new(1,1,1); title.Font = Enum.Font.GothamBlack; title.TextSize = 18; title.TextXAlignment = Enum.TextXAlignment.Left; title.Parent = header
+    local sub = Instance.new("TextLabel"); sub.Text = "v57.3 · mobile scroll · auto-skip"; sub.Size = UDim2.new(1, -46, 0, 14); sub.Position = UDim2.new(0, 14, 0, 30); sub.BackgroundTransparency = 1; sub.TextColor3 = Color3.fromRGB(150,130,200); sub.Font = Enum.Font.Gotham; sub.TextSize = 9; sub.TextXAlignment = Enum.TextXAlignment.Left; sub.Parent = header
+    local close = Instance.new("TextButton"); close.Size = UDim2.new(0, 28, 0, 28); close.Position = UDim2.new(1, -34, 0, 10); close.BackgroundTransparency = 1; close.Text = "×"; close.TextColor3 = Color3.fromRGB(240,100,100); close.Font = Enum.Font.GothamBlack; close.TextSize = 20; close.Parent = header
     close.MouseButton1Click:Connect(function() frame.Visible = false; saveState() end)
 
-    local function toggle(txt, desc, y, get, set, col)
+    local scroll = Instance.new("ScrollingFrame")
+    scroll.Size = UDim2.new(1, -16, 1, -84)
+    scroll.Position = UDim2.new(0, 8, 0, 52)
+    scroll.BackgroundTransparency = 1
+    scroll.BorderSizePixel = 0
+    scroll.ScrollBarThickness = 4
+    scroll.ScrollBarImageColor3 = Color3.fromRGB(150,110,255)
+    scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+    scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    scroll.ScrollingDirection = Enum.ScrollingDirection.Y
+    scroll.Parent = frame
+
+    local layout = Instance.new("UIListLayout", scroll)
+    layout.Padding = UDim.new(0, 6)
+    layout.SortOrder = Enum.SortOrder.LayoutOrder
+
+    local function toggle(txt, desc, order, get, set, col)
         col = col or Color3.fromRGB(140,100,240)
-        local row = glass(frame, UDim2.new(1, -24, 0, 62), UDim2.new(0, 12, 0, y), 12); row.BackgroundTransparency = 0.45
-        local l = Instance.new("TextLabel"); l.Text = txt; l.Size = UDim2.new(1,-90,0,24); l.Position = UDim2.new(0,14,0,6); l.BackgroundTransparency = 1; l.TextColor3 = Color3.fromRGB(245,243,255); l.Font = Enum.Font.GothamBold; l.TextSize = 13; l.TextXAlignment = Enum.TextXAlignment.Left; l.Parent = row
-        local s = Instance.new("TextLabel"); s.Text = desc; s.Size = UDim2.new(1,-90,0,14); s.Position = UDim2.new(0,14,0,30); s.BackgroundTransparency = 1; s.TextColor3 = Color3.fromRGB(150,140,180); s.Font = Enum.Font.Gotham; s.TextSize = 10; s.TextXAlignment = Enum.TextXAlignment.Left; s.Parent = row
-        local sw = Instance.new("Frame"); sw.Size = UDim2.new(0,50,0,26); sw.Position = UDim2.new(1,-62,0.5,-13); sw.BackgroundColor3 = Color3.fromRGB(42,38,60); sw.BorderSizePixel = 0; sw.Parent = row
+        local row = glass(scroll, UDim2.new(1, -8, 0, 54), UDim2.new(0, 0, 0, 0), 10); row.BackgroundTransparency = 0.45; row.LayoutOrder = order
+        local l = Instance.new("TextLabel"); l.Text = txt; l.Size = UDim2.new(1,-76,0,22); l.Position = UDim2.new(0,12,0,5); l.BackgroundTransparency = 1; l.TextColor3 = Color3.fromRGB(245,243,255); l.Font = Enum.Font.GothamBold; l.TextSize = 12; l.TextXAlignment = Enum.TextXAlignment.Left; l.Parent = row
+        local s = Instance.new("TextLabel"); s.Text = desc; s.Size = UDim2.new(1,-76,0,14); s.Position = UDim2.new(0,12,0,26); s.BackgroundTransparency = 1; s.TextColor3 = Color3.fromRGB(150,140,180); s.Font = Enum.Font.Gotham; s.TextSize = 9; s.TextXAlignment = Enum.TextXAlignment.Left; s.Parent = row
+        local sw = Instance.new("Frame"); sw.Size = UDim2.new(0,44,0,24); sw.Position = UDim2.new(1,-52,0.5,-12); sw.BackgroundColor3 = Color3.fromRGB(42,38,60); sw.BorderSizePixel = 0; sw.Parent = row
         Instance.new("UICorner", sw).CornerRadius = UDim.new(1,0)
-        local kn = Instance.new("Frame"); kn.Size = UDim2.new(0,20,0,20); kn.Position = UDim2.new(0,3,0.5,-10); kn.BackgroundColor3 = Color3.fromRGB(200,195,220); kn.BorderSizePixel = 0; kn.Parent = sw; Instance.new("UICorner", kn).CornerRadius = UDim.new(1,0)
-        local function ref() local on = get(); sw.BackgroundColor3 = on and col or Color3.fromRGB(42,38,60); kn.Position = on and UDim2.new(1,-23,0.5,-10) or UDim2.new(0,3,0.5,-10) end
+        local kn = Instance.new("Frame"); kn.Size = UDim2.new(0,18,0,18); kn.Position = UDim2.new(0,3,0.5,-9); kn.BackgroundColor3 = Color3.fromRGB(200,195,220); kn.BorderSizePixel = 0; kn.Parent = sw; Instance.new("UICorner", kn).CornerRadius = UDim.new(1,0)
+        local function ref() local on = get(); sw.BackgroundColor3 = on and col or Color3.fromRGB(42,38,60); kn.Position = on and UDim2.new(1,-21,0.5,-9) or UDim2.new(0,3,0.5,-9) end
         local b = Instance.new("TextButton"); b.Size = UDim2.new(1,0,1,0); b.BackgroundTransparency = 1; b.Text = ""; b.Parent = row
         b.MouseButton1Click:Connect(function() set(not get()); ref(); saveState() end); ref()
     end
-    toggle("Auto Farm", "stealth · slow · safezone", 74, function() return CFG.AUTO_FARM end, function(v) CFG.AUTO_FARM = v end)
-    toggle("Auto Sell", "max limits · human pace", 142, function() return CFG.AUTO_SELL end, function(v) CFG.AUTO_SELL = v end, Color3.fromRGB(100,180,255))
-    toggle("Auto Buy Lucky", "75k · max " .. CFG.LUCKY_ARROW_MAX, 210, function() return CFG.AUTO_BUY_LUCKY end, function(v) CFG.AUTO_BUY_LUCKY = v end, Color3.fromRGB(255,200,60))
-    toggle("ESP", "gold=coin · purple=rare", 278, function() return CFG.ESP_ENABLED end, function(v) CFG.ESP_ENABLED = v end, Color3.fromRGB(255,180,60))
-    toggle("Auto Rejoin", "kick → teleport back", 346, function() return CFG.AUTO_REJOIN end, function(v) CFG.AUTO_REJOIN = v end, Color3.fromRGB(100,220,140))
-    toggle("State Persist", "save toggles between sessions", 414, function() return CFG.STATE_PERSIST end, function(v) CFG.STATE_PERSIST = v end, Color3.fromRGB(200,160,255))
-    toggle("Server Hop", "no items 5s / no pickup 10s", 482, function() return CFG.SERVER_HOP_ENABLED end, function(v) CFG.SERVER_HOP_ENABLED = v end, Color3.fromRGB(255,160,80))
-    toggle("Auto Execute", "start farm on load", 550, function() return CFG.AUTO_EXECUTE end, function(v) CFG.AUTO_EXECUTE = v end, Color3.fromRGB(255,120,120))
 
-    local ft = Instance.new("TextLabel"); ft.Text = string.format("cache %d · wp %d · bypass %s · rejoin %s · hop %d", #itemCache, #waypoints, bypassActive and "OK" or "OFF", rejoin.kickHooked and "OK" or "OFF", hopState.hopCount); ft.Size = UDim2.new(1,-24,0,20); ft.Position = UDim2.new(0,12,1,-30); ft.BackgroundTransparency = 1; ft.TextColor3 = Color3.fromRGB(140,220,160); ft.Font = Enum.Font.GothamBold; ft.TextSize = 10; ft.TextXAlignment = Enum.TextXAlignment.Left; ft.Parent = frame
+    toggle("Auto Farm", "stealth · slow · safezone", 1, function() return CFG.AUTO_FARM end, function(v) CFG.AUTO_FARM = v end)
+    toggle("Auto Sell", "max limits · human pace", 2, function() return CFG.AUTO_SELL end, function(v) CFG.AUTO_SELL = v end, Color3.fromRGB(100,180,255))
+    toggle("Auto Buy Lucky", "75k · max " .. CFG.LUCKY_ARROW_MAX, 3, function() return CFG.AUTO_BUY_LUCKY end, function(v) CFG.AUTO_BUY_LUCKY = v end, Color3.fromRGB(255,200,60))
+    toggle("ESP", "gold=coin · purple=rare", 4, function() return CFG.ESP_ENABLED end, function(v) CFG.ESP_ENABLED = v end, Color3.fromRGB(255,180,60))
+    toggle("Auto Rejoin", "kick → teleport back", 5, function() return CFG.AUTO_REJOIN end, function(v) CFG.AUTO_REJOIN = v end, Color3.fromRGB(100,220,140))
+    toggle("State Persist", "save toggles between sessions", 6, function() return CFG.STATE_PERSIST end, function(v) CFG.STATE_PERSIST = v end, Color3.fromRGB(200,160,255))
+    toggle("Server Hop", "no items 5s / no pickup 10s", 7, function() return CFG.SERVER_HOP_ENABLED end, function(v) CFG.SERVER_HOP_ENABLED = v end, Color3.fromRGB(255,160,80))
+    toggle("Auto Skip Menu", "skip YBA start screen", 8, function() return CFG.AUTO_SKIP_MENU end, function(v) CFG.AUTO_SKIP_MENU = v end, Color3.fromRGB(120,220,255))
+    toggle("Auto Execute", "start farm on load", 9, function() return CFG.AUTO_EXECUTE end, function(v) CFG.AUTO_EXECUTE = v end, Color3.fromRGB(255,120,120))
 
-    pit.InputBegan:Connect(function(i) if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then frame.Visible = not frame.Visible; saveState() end end)
+    local ft = Instance.new("TextLabel"); ft.Text = string.format("cache %d · bypass %s · hop %d", #itemCache, bypassActive and "OK" or "OFF", hopState.hopCount); ft.Size = UDim2.new(1,-20,0,18); ft.Position = UDim2.new(0,10,1,-24); ft.BackgroundTransparency = 1; ft.TextColor3 = Color3.fromRGB(140,220,160); ft.Font = Enum.Font.GothamBold; ft.TextSize = 9; ft.TextXAlignment = Enum.TextXAlignment.Left; ft.Parent = frame
+
+    pit.InputBegan:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+            frame.Visible = not frame.Visible; saveState()
+        end
+    end)
     log("UI ready")
 end
 
+-- ============ START ============
 pcall(function() LP.Idled:Connect(function() if CFG.ANTI_AFK then pcall(function() VirtualUser:ClickButton2(Vector2.new()) end) end end) end)
 if CFG.AUTO_RECONNECT then pcall(function() LP.OnTeleport:Connect(function(s) if s == Enum.TeleportState.Failed then pcall(function() TeleportService:Teleport(game.PlaceId, LP) end) end end) end) end
 
@@ -742,6 +830,6 @@ task.spawn(function() while true do task.wait(CFG.BUY_INTERVAL); if CFG.AUTO_BUY
 task.spawn(function() while true do task.wait(0.6); pcall(updateESP) end end)
 
 safeRun("UI", PiThub.buildUI)
-log("v57.2 launched. bypass:", bypassActive and "ACTIVE" or "INACTIVE",
-    "| rejoin:", rejoin.kickHooked and "OK" or "SKIP",
+log("v57.3 launched. bypass:", bypassActive and "ACTIVE" or "INACTIVE",
+    "| skip:", CFG.AUTO_SKIP_MENU and "ON" or "OFF",
     "| hop:", CFG.SERVER_HOP_ENABLED and "ON" or "OFF", "6767.")
