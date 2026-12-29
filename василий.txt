@@ -1,4 +1,4 @@
--- PiThub YBA v57.10 — FULL FREE + AUTOPLAY (PressedPlay+VIM) + 20s HOP/KICK + AUTOSAVE
+-- PiThub YBA v57.11 — FULL FREE + AUTOPLAY (RRR) + GERMANY SERVER HOP + AUTOSAVE
 -- baby's build. 6767.
 
 local function safeRun(n, fn)
@@ -19,7 +19,7 @@ local _ISPAWN = string.char(73,116,101,109,83,112,97,119,110)
 local _REJOIN_URL = "https://raw.githubusercontent.com/asikarypls4-hub/pithubnaxui/main/%D0%B2%D0%B0%D1%81%D0%B8%D0%BB%D0%B8%D0%B9.txt"
 
 -- ============================================================
--- KEY SYSTEM (v57.10 — PAID DISABLED, ALL FREE)
+-- KEY SYSTEM (PAID DISABLED, ALL FREE)
 -- ============================================================
 local KEY_FILE = "pithub_key.txt"
 local tier = "paid"
@@ -56,6 +56,17 @@ local VirtualInputManager = game:GetService("VirtualInputManager")
 local TeleportService = game:GetService("TeleportService")
 local LP = Players.LocalPlayer
 
+-- ============ LOADING SCREEN WAIT ============
+if not game:IsLoaded() then
+    print("[PiThub] waiting for game:IsLoaded()...")
+    local waited = 0
+    while not game:IsLoaded() and waited < 120 do
+        task.wait(0.25)
+        waited = waited + 0.25
+    end
+    print(string.format("[PiThub] game loaded after %.1fs", waited))
+end
+
 local PiThub = { CONFIG = {
     FARM_INTERVAL       = 0.35,
     SELL_INTERVAL       = 0.5,
@@ -73,6 +84,8 @@ local PiThub = { CONFIG = {
     SERVER_HOP_ENABLED  = true,
     HOP_TIMEOUT         = 20,
     HOP_EMPTY_TIMEOUT   = 20,
+    HOP_REGION          = "Germany",
+    HOP_USE_PING_SORT   = true,
     MAX_TARGETS         = 6,
     TP_OFFSET           = Vector3.new(0, 4, 0),
     WAIT_BEFORE_ITEM    = 0.22,
@@ -258,61 +271,8 @@ pcall(function()
     log("REJOIN: Kick hook OK (20s delay)")
 end)
 
--- ============ AUTO SKIP MENU (v57.10 — VIM coords + PressedPlay remote) ============
-local skipState = { lastClick = 0, stuckCount = 0, playFired = false }
-
-local PLAY_X, PLAY_Y = 132, 265
-
-local function findPressedPlayRemote()
-    local remotes = RS:FindFirstChild("Remotes")
-    if remotes then
-        local remote = remotes:FindFirstChild("RemoteEvent") or remotes:FindFirstChildOfClass("RemoteEvent")
-        if remote then return remote end
-    end
-    return RS:FindFirstChild("RemoteEvent", true)
-end
-
-local function pressPlay()
-    local sent = false
-    pcall(function()
-        local remote = findPressedPlayRemote()
-        if remote then
-            remote:FireServer("PressedPlay")
-            sent = true
-        end
-    end)
-    pcall(function()
-        local char = LP.Character
-        if char then
-            local re = char:FindFirstChild("RemoteEvent")
-            if re then
-                re:FireServer("PressedPlay")
-                sent = true
-            end
-        end
-    end)
-    return sent
-end
-
-local function vimClick(x, y)
-    pcall(function()
-        VirtualInputManager:SendMouseButtonEvent(x, y, 0, true, game, 0)
-        task.wait(0.05)
-        VirtualInputManager:SendMouseButtonEvent(x, y, 0, false, game, 0)
-        task.wait(0.05)
-        pcall(function() VirtualInputManager:SendTouchTapEvent(x, y) end)
-    end)
-end
-
-local function screenClickGui(btn)
-    local abs = btn.AbsolutePosition
-    local sz = btn.AbsoluteSize
-    if sz.X <= 0 or sz.Y <= 0 then return false end
-    local x = math.floor(abs.X + sz.X / 2)
-    local y = math.floor(abs.Y + sz.Y / 2)
-    vimClick(x, y)
-    return true
-end
+-- ============ AUTO PLAY (v57.11 — IsLoaded + 5x PressedPlay + VIM deepClick) ============
+local autoPlayState = { done = false, attempts = 0, lastAttempt = 0 }
 
 local PRIORITY_KEYWORDS = {"play","играть","start","начать","enter","войти","continue","продолжить","resume","load"}
 local SECONDARY_KEYWORDS = {"select","выбрать","spawn","ready","join","next","confirm","done","yes","accept","save","slot","character","ok","ок","skip","пропустить","далее"}
@@ -345,91 +305,205 @@ local function isVisibleGui(g)
     return true
 end
 
-local function collectRoots()
+local function findPressedPlayRemote()
+    local remotes = RS:FindFirstChild("Remotes")
+    if remotes then
+        local remote = remotes:FindFirstChild("RemoteEvent") or remotes:FindFirstChildOfClass("RemoteEvent")
+        if remote then return remote end
+    end
+    return RS:FindFirstChild("RemoteEvent", true)
+end
+
+local function deepClick(x, y, holdTime)
+    holdTime = holdTime or 0.3
+    pcall(function()
+        VirtualInputManager:SendMouseButtonEvent(x, y, 0, true, game, 0)
+        task.wait(holdTime)
+        VirtualInputManager:SendMouseButtonEvent(x, y, 0, false, game, 0)
+        pcall(function() VirtualInputManager:SendTouchTapEvent(x, y) end)
+    end)
+end
+
+local function firePressedPlay()
+    local fired = false
+    pcall(function()
+        local char = LP.Character
+        if char then
+            local re = char:FindFirstChild("RemoteEvent")
+            if re then
+                re:FireServer("PressedPlay")
+                fired = true
+            end
+        end
+    end)
+    pcall(function()
+        local remote = findPressedPlayRemote()
+        if remote then
+            remote:FireServer("PressedPlay")
+            fired = true
+        end
+    end)
+    return fired
+end
+
+local function autoPlayAttempt()
+    if autoPlayState.done then return true end
+
+    local char = LP.Character
+    if char and char:FindFirstChild("HumanoidRootPart") then
+        autoPlayState.done = true
+        log("AUTOPLAY: character spawned, menu passed")
+        return true
+    end
+
     local roots = {}
     local pg = LP:FindFirstChild("PlayerGui"); if pg then table.insert(roots, pg) end
     pcall(function()
         if gethui then local h = gethui(); if h then table.insert(roots, h) end end
         local cg = game:GetService("CoreGui"); if cg then table.insert(roots, cg) end
     end)
-    return roots
-end
 
-local function skipMenuTick()
-    if not CFG.AUTO_SKIP_MENU then return end
-    if now() - skipState.lastClick < 0.35 then return end
-
-    -- 1) PressedPlay remote (самый надёжный)
-    if not skipState.playFired then
-        if pressPlay() then
-            skipState.playFired = true
-            skipState.lastClick = now()
-            log("AUTOPLAY: PressedPlay remote sent")
-            return
-        end
-    end
-
-    local roots = collectRoots()
-    local foundPlayButton = false
-
-    -- 2) ищем кнопку Play в GUI и жмём через VIM
+    local foundPlay = false
     for _, root in ipairs(roots) do
         for _, d in ipairs(root:GetDescendants()) do
             if (d:IsA("TextButton") or d:IsA("ImageButton")) and isVisibleGui(d) then
                 local txt = getBtnText(d)
                 if matchAny(txt, PRIORITY_KEYWORDS) or matchAny(d.Name or "", NAME_KEYWORDS) then
-                    foundPlayButton = true
-                    screenClickGui(d)
-                    skipState.lastClick = now()
-                    skipState.stuckCount = 0
-                    log("AUTOPLAY: clicked play button via VIM")
-                    return
+                    local abs = d.AbsolutePosition
+                    local sz = d.AbsoluteSize
+                    if sz.X > 0 and sz.Y > 0 then
+                        deepClick(math.floor(abs.X + sz.X/2), math.floor(abs.Y + sz.Y/2), 0.3)
+                        foundPlay = true
+                    end
                 end
             end
         end
     end
 
-    -- 3) fallback — фиксированные координаты
-    if not foundPlayButton and now() - skipState.lastClick > 1 then
-        vimClick(PLAY_X, PLAY_Y)
-        skipState.lastClick = now()
-        skipState.stuckCount = skipState.stuckCount + 1
-        if skipState.stuckCount == 3 then
-            log("AUTOPLAY: fixed-coord VIM click at", PLAY_X, PLAY_Y)
-        end
-    end
+    deepClick(132, 265, 0.3)
+    firePressedPlay()
 
-    -- 4) вторичные кнопки
-    for _, root in ipairs(roots) do
-        for _, d in ipairs(root:GetDescendants()) do
-            if (d:IsA("TextButton") or d:IsA("ImageButton")) and isVisibleGui(d) then
-                local txt = getBtnText(d)
-                if matchAny(txt, SECONDARY_KEYWORDS) then
-                    screenClickGui(d)
-                    skipState.lastClick = now()
-                    return
+    if not foundPlay then
+        for _, root in ipairs(roots) do
+            for _, d in ipairs(root:GetDescendants()) do
+                if (d:IsA("TextButton") or d:IsA("ImageButton")) and isVisibleGui(d) then
+                    local txt = getBtnText(d)
+                    if matchAny(txt, SECONDARY_KEYWORDS) then
+                        local abs = d.AbsolutePosition
+                        local sz = d.AbsoluteSize
+                        if sz.X > 0 and sz.Y > 0 then
+                            deepClick(math.floor(abs.X + sz.X/2), math.floor(abs.Y + sz.Y/2), 0.25)
+                        end
+                    end
                 end
             end
         end
     end
+
+    autoPlayState.attempts = autoPlayState.attempts + 1
+    autoPlayState.lastAttempt = now()
+    log("AUTOPLAY: attempt", autoPlayState.attempts, "foundPlay:", foundPlay)
+    return false
 end
-task.spawn(function() while true do task.wait(0.35); pcall(skipMenuTick) end end)
 
--- ============ SERVER HOP (20s empty timeout) ============
+task.spawn(function()
+    task.wait(1.5)
+    for i = 1, 5 do
+        if autoPlayState.done then break end
+        local ok = autoPlayAttempt()
+        if ok then break end
+        task.wait(2)
+    end
+    if not autoPlayState.done then
+        log("AUTOPLAY: 5 attempts done, still no character")
+    end
+end)
+
+-- ============ GERMANY SERVER HOP (v57.11 — region filter + ping sort) ============
 local hopState = { lastPickupAt = now(), emptySince = nil, hopInProgress = false, hopCount = 0 }
+
+local function fetchServerList()
+    local url = string.format(
+        "https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100&excludeFullGames=false",
+        game.PlaceId
+    )
+    local ok, raw = pcall(function()
+        return HttpService:GetAsync(url)
+    end)
+    if not ok or not raw then return {} end
+    local ok2, data = pcall(function() return HttpService:JSONDecode(raw) end)
+    if not ok2 or not data or not data.data then return {} end
+    return data.data
+end
+
+local function pickGermanServer()
+    local servers = fetchServerList()
+    if #servers == 0 then return nil end
+
+    local targetRegion = (CFG.HOP_REGION or "Germany"):lower()
+    local candidates = {}
+
+    for _, s in ipairs(servers) do
+        local region = ""
+        if s.region and type(s.region) == "string" then region = s.region:lower() end
+        if s.location and s.location.country and s.location.country.name then
+            region = region .. " " .. tostring(s.location.country.name):lower()
+        end
+        local playing = s.playing or 0
+        local maxPlayers = s.maxPlayers or 0
+        local ping = s.ping or 9999
+
+        if region:find(targetRegion, 1, true) or targetRegion == "" then
+            if playing < maxPlayers then
+                table.insert(candidates, { id = s.id, ping = ping, playing = playing })
+            end
+        end
+    end
+
+    if #candidates == 0 then
+        for _, s in ipairs(servers) do
+            local playing = s.playing or 0
+            local maxPlayers = s.maxPlayers or 0
+            if playing < maxPlayers then
+                table.insert(candidates, { id = s.id, ping = s.ping or 9999, playing = playing })
+            end
+        end
+    end
+
+    if #candidates == 0 then return nil end
+
+    if CFG.HOP_USE_PING_SORT then
+        table.sort(candidates, function(a, b) return (a.ping or 9999) < (b.ping or 9999) end)
+    end
+
+    return candidates[1]
+end
+
 local function serverHop(reason)
     if hopState.hopInProgress or not CFG.AUTO_REJOIN then return end
-    hopState.hopInProgress = true; hopState.hopCount = hopState.hopCount + 1
-    log("SERVER HOP #" .. hopState.hopCount .. ":", reason)
+    hopState.hopInProgress = true
+    hopState.hopCount = hopState.hopCount + 1
+    log("SERVER HOP #" .. hopState.hopCount .. ":", reason, "| region:", CFG.HOP_REGION)
+
     saveState(); queueReload()
-    pcall(function() TeleportService:Teleport(game.PlaceId, LP) end)
+
+    local target = pickGermanServer()
+    if target and target.id then
+        log("HOP target:", target.id, "| ping:", target.ping, "| playing:", target.playing)
+        pcall(function()
+            TeleportService:TeleportToPlaceInstance(game.PlaceId, target.id, LP)
+        end)
+    else
+        log("HOP: no German server found, fallback to default teleport")
+        pcall(function() TeleportService:Teleport(game.PlaceId, LP) end)
+    end
+
     task.delay(20, function() hopState.hopInProgress = false end)
 end
 
--- ============ FULL BYPASS STACK (v57.10) ============
+-- ============ FULL BYPASS STACK ============
 local bypassFlags = { ret = false, mag = false, fl = false }
 
--- 1. Returner Remote Hook (arg-checked)
 pcall(function()
     if not (hookmetamethod and newcclosure and checkcaller) then return end
     local old
@@ -447,7 +521,6 @@ pcall(function()
     log("BYPASS: Returner Hook OK (arg-checked)")
 end)
 
--- 2. Item Magnitude Bypass (string-safe)
 pcall(function()
     if not (getrawmetatable and setreadonly and newcclosure and checkcaller and getcallingscript) then return end
     local meta = getrawmetatable(Vector3.new()); if not meta then return end
@@ -465,7 +538,6 @@ pcall(function()
     log("BYPASS: Magnitude Bypass OK (string-safe)")
 end)
 
--- 3. WalkSpeed/Crash Bypass (upvalue-safe)
 pcall(function()
     local getupvals = getupvalues or (debug and debug.getupvalues)
     if not getupvals then return end
@@ -923,7 +995,7 @@ function PiThub.buildUI()
 
     local header = Instance.new("Frame"); header.Size = UDim2.new(1, 0, 0, 56); header.BackgroundTransparency = 1; header.Parent = frame
     local title = Instance.new("TextLabel"); title.Text = "PiThub"; title.Size = UDim2.new(1, -46, 0, 24); title.Position = UDim2.new(0, 14, 0, 6); title.BackgroundTransparency = 1; title.TextColor3 = Color3.new(1,1,1); title.Font = Enum.Font.GothamBlack; title.TextSize = 18; title.TextXAlignment = Enum.TextXAlignment.Left; title.Parent = header
-    local sub = Instance.new("TextLabel"); sub.Text = "v57.10 · ALL FREE"; sub.Size = UDim2.new(1, -46, 0, 14); sub.Position = UDim2.new(0, 14, 0, 30); sub.BackgroundTransparency = 1; sub.TextColor3 = Color3.fromRGB(255,215,0); sub.Font = Enum.Font.GothamBold; sub.TextSize = 9; sub.TextXAlignment = Enum.TextXAlignment.Left; sub.Parent = header
+    local sub = Instance.new("TextLabel"); sub.Text = "v57.11 · ALL FREE"; sub.Size = UDim2.new(1, -46, 0, 14); sub.Position = UDim2.new(0, 14, 0, 30); sub.BackgroundTransparency = 1; sub.TextColor3 = Color3.fromRGB(255,215,0); sub.Font = Enum.Font.GothamBold; sub.TextSize = 9; sub.TextXAlignment = Enum.TextXAlignment.Left; sub.Parent = header
     local close = Instance.new("TextButton"); close.Size = UDim2.new(0, 28, 0, 28); close.Position = UDim2.new(1, -34, 0, 10); close.BackgroundTransparency = 1; close.Text = "×"; close.TextColor3 = Color3.fromRGB(240,100,100); close.Font = Enum.Font.GothamBlack; close.TextSize = 20; close.Parent = header
     close.MouseButton1Click:Connect(function() frame.Visible = false; saveState() end)
 
@@ -955,11 +1027,11 @@ function PiThub.buildUI()
     toggle("ESP", "gold=coin · purple=rare", 4, function() return CFG.ESP_ENABLED end, function(v) CFG.ESP_ENABLED = v end, Color3.fromRGB(255,180,60))
     toggle("Auto Rejoin", "kick → 20s delay → teleport", 5, function() return CFG.AUTO_REJOIN end, function(v) CFG.AUTO_REJOIN = v end, Color3.fromRGB(100,220,140))
     toggle("State Persist", "save toggles between sessions", 6, function() return CFG.STATE_PERSIST end, function(v) CFG.STATE_PERSIST = v end, Color3.fromRGB(200,160,255))
-    toggle("Server Hop", "empty 20s / no pickup 20s", 7, function() return CFG.SERVER_HOP_ENABLED end, function(v) CFG.SERVER_HOP_ENABLED = v end, Color3.fromRGB(255,160,80))
-    toggle("Auto Skip Menu", "PressedPlay remote + VIM coords", 8, function() return CFG.AUTO_SKIP_MENU end, function(v) CFG.AUTO_SKIP_MENU = v end, Color3.fromRGB(120,220,255))
+    toggle("Server Hop", "empty 20s / Germany low ping", 7, function() return CFG.SERVER_HOP_ENABLED end, function(v) CFG.SERVER_HOP_ENABLED = v end, Color3.fromRGB(255,160,80))
+    toggle("Auto Skip Menu", "PressedPlay remote + VIM 5x", 8, function() return CFG.AUTO_SKIP_MENU end, function(v) CFG.AUTO_SKIP_MENU = v end, Color3.fromRGB(120,220,255))
     toggle("Auto Execute", "resume saved toggles on load", 9, function() return CFG.AUTO_EXECUTE end, function(v) CFG.AUTO_EXECUTE = v end, Color3.fromRGB(255,120,120))
 
-    local ft = Instance.new("TextLabel"); ft.Text = string.format("cache %d · bypass %s · ALL FREE · kick %ds · hop %ds", #itemCache, bypassActive and "OK" or "OFF", KICK_DELAY, CFG.HOP_EMPTY_TIMEOUT); ft.Size = UDim2.new(1,-20,0,18); ft.Position = UDim2.new(0,10,1,-24); ft.BackgroundTransparency = 1; ft.TextColor3 = Color3.fromRGB(255,215,0); ft.Font = Enum.Font.GothamBold; ft.TextSize = 9; ft.TextXAlignment = Enum.TextXAlignment.Left; ft.Parent = frame
+    local ft = Instance.new("TextLabel"); ft.Text = string.format("cache %d · bypass %s · ALL FREE · kick %ds · hop %ds · region %s", #itemCache, bypassActive and "OK" or "OFF", KICK_DELAY, CFG.HOP_EMPTY_TIMEOUT, CFG.HOP_REGION); ft.Size = UDim2.new(1,-20,0,18); ft.Position = UDim2.new(0,10,1,-24); ft.BackgroundTransparency = 1; ft.TextColor3 = Color3.fromRGB(255,215,0); ft.Font = Enum.Font.GothamBold; ft.TextSize = 9; ft.TextXAlignment = Enum.TextXAlignment.Left; ft.Parent = frame
 
     pit.InputBegan:Connect(function(i)
         if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
@@ -1027,4 +1099,4 @@ task.spawn(function() while true do task.wait(CFG.BUY_INTERVAL); if CFG.AUTO_BUY
 task.spawn(function() while true do task.wait(0.6); pcall(updateESP) end end)
 
 safeRun("UI", PiThub.buildUI)
-log("v57.10 launched. ALL FREE | bypass:", bypassActive and "ACTIVE" or "INACTIVE", "| autoplay: PressedPlay+VIM | kick:", KICK_DELAY .. "s | hop:", CFG.HOP_EMPTY_TIMEOUT .. "s | 6767.")
+log("v57.11 launched. ALL FREE | bypass:", bypassActive and "ACTIVE" or "INACTIVE", "| autoplay: RRR 5x | kick:", KICK_DELAY .. "s | hop:", CFG.HOP_EMPTY_TIMEOUT .. "s | region:", CFG.HOP_REGION, "| 6767.")
