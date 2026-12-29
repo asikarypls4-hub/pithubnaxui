@@ -1,4 +1,4 @@
--- PiThub YBA v57.5 — FULL BYPASS + KEY SYSTEM + SAFEZONE DECOY
+-- PiThub YBA v57.6 — FULL BYPASS + KEY SYSTEM + SAFEZONE DECOY + AUTOSAVE
 -- baby's build. 6767.
 
 local function safeRun(n, fn)
@@ -208,26 +208,39 @@ local function hj(mean, spread) return mean + (math.random() + math.random() + m
 
 -- ============ STATE PERSIST ============
 local STATE_FILE = "pithub_v57_state.json"
+local function canPersist()
+    return (writefile ~= nil) and (readfile ~= nil) and (isfile ~= nil)
+end
+
 local function saveState()
-    if not CFG.STATE_PERSIST or not writefile then return end
+    if not CFG.STATE_PERSIST or not canPersist() then return end
     local data = {}
-    for k, v in pairs(CFG) do if type(v) == "boolean" then data[k] = v end end
+    for k, v in pairs(CFG) do
+        if type(v) == "boolean" then data[k] = v end
+    end
     data._savedAt = os.time()
     pcall(function() writefile(STATE_FILE, HttpService:JSONEncode(data)) end)
 end
+
 local function loadState()
-    if not CFG.STATE_PERSIST or not (isfile and readfile) then return end
-    if not isfile(STATE_FILE) then return end
+    if not CFG.STATE_PERSIST or not canPersist() then return false end
+    if not isfile(STATE_FILE) then return false end
+    local loaded = false
     pcall(function()
         local raw = readfile(STATE_FILE)
+        if not raw or raw == "" then return end
         local data = HttpService:JSONDecode(raw)
         if data then
             for k, v in pairs(data) do
-                if k ~= "_savedAt" and CFG[k] ~= nil and type(v) == "boolean" then CFG[k] = v end
+                if k ~= "_savedAt" and CFG[k] ~= nil and type(v) == "boolean" then
+                    CFG[k] = v
+                    loaded = true
+                end
             end
-            log("state restored")
+            if loaded then log("state restored") end
         end
     end)
+    return loaded
 end
 
 -- ============ AUTO REJOIN ============
@@ -308,24 +321,28 @@ local function serverHop(reason)
     task.delay(5, function() hopState.hopInProgress = false end)
 end
 
--- ============ FULL BYPASS STACK (v57.5) ============
+-- ============ FULL BYPASS STACK (v57.6) ============
 local bypassFlags = { ret = false, mag = false, fl = false }
 
--- 1. Returner Remote Hook (блокирует кики античита)
+-- 1. Returner Remote Hook (arg-checked)
 pcall(function()
     if not (hookmetamethod and newcclosure and checkcaller) then return end
     local old
     old = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
-        if not checkcaller() and typeof(self) == "Instance" and self.Name == "Returner" then
+        local args = {...}
+        if not checkcaller()
+           and typeof(self) == "Instance"
+           and self.Name == "Returner"
+           and rawequal(args[1], "idklolbrah2de") then
             return " ___XP DE KEY"
         end
         return old(self, ...)
     end))
     bypassFlags.ret = true
-    log("BYPASS: Returner Hook OK")
+    log("BYPASS: Returner Hook OK (arg-checked)")
 end)
 
--- 2. Item Magnitude Bypass (глобальный Vector3)
+-- 2. Item Magnitude Bypass (string-safe)
 pcall(function()
     if not (getrawmetatable and setreadonly and newcclosure and checkcaller and getcallingscript) then return end
     local meta = getrawmetatable(Vector3.new()); if not meta then return end
@@ -334,18 +351,19 @@ pcall(function()
     meta.__index = newcclosure(function(self, index)
         if not checkcaller() and (index == "magnitude" or index == "Magnitude") then
             local cs = getcallingscript()
-            if cs and (typeof(cs) == "Instance" and cs.Name == _ISPAWN or tostring(cs) == _ISPAWN) then return 0 end
+            if cs and tostring(cs) == _ISPAWN then return 0 end
         end
         return oldIndex(self, index)
     end)
     setreadonly(meta, true)
     bypassFlags.mag = true
-    log("BYPASS: Magnitude Bypass OK")
+    log("BYPASS: Magnitude Bypass OK (string-safe)")
 end)
 
--- 3. WalkSpeed/Crash Bypass (FunctionLibrary.pcall)
+-- 3. WalkSpeed/Crash Bypass (upvalue-safe)
 pcall(function()
-    if not (getupvalues and require) then return end
+    local getupvals = getupvalues or (debug and debug.getupvalues)
+    if not getupvals then return end
     local modules = RS:FindFirstChild("Modules")
     local fl = modules and modules:FindFirstChild("FunctionLibrary")
     if not fl or not fl:IsA("ModuleScript") then return end
@@ -354,12 +372,12 @@ pcall(function()
     local OldPcall = FunctionLibrary.pcall
     FunctionLibrary.pcall = function(...)
         local args = {...}
-        local ok, ups = pcall(getupvalues, args[1])
+        local ok, ups = pcall(getupvals, args[1])
         if ok and type(ups) == "table" and #ups == 11 then return end
         return OldPcall(...)
     end
     bypassFlags.fl = true
-    log("BYPASS: WalkSpeed/Crash OK")
+    log("BYPASS: WalkSpeed/Crash OK (upvalue-safe)")
 end)
 
 local bypassActive = bypassFlags.ret or bypassFlags.mag or bypassFlags.fl
@@ -509,7 +527,7 @@ local function subtick(target)
     return false
 end
 
--- SafeZone Decoy: всегда прыгаем в safezone перед целью
+-- SafeZone Decoy
 local function stealth(target, skipSafe, forceSafezone)
     local char = LP.Character; local hrp = char and char:FindFirstChild("HumanoidRootPart"); if not hrp then return false end
     if (not skipSafe) and CFG.SAFEZONE_ENABLED and (forceSafezone or (hrp.Position - target.Position).Magnitude > 30) then
@@ -802,7 +820,7 @@ function PiThub.buildUI()
 
     local header = Instance.new("Frame"); header.Size = UDim2.new(1, 0, 0, 56); header.BackgroundTransparency = 1; header.Parent = frame
     local title = Instance.new("TextLabel"); title.Text = "PiThub"; title.Size = UDim2.new(1, -46, 0, 24); title.Position = UDim2.new(0, 14, 0, 6); title.BackgroundTransparency = 1; title.TextColor3 = Color3.new(1,1,1); title.Font = Enum.Font.GothamBlack; title.TextSize = 18; title.TextXAlignment = Enum.TextXAlignment.Left; title.Parent = header
-    local sub = Instance.new("TextLabel"); sub.Text = "v57.5 · tier: " .. tier:upper(); sub.Size = UDim2.new(1, -46, 0, 14); sub.Position = UDim2.new(0, 14, 0, 30); sub.BackgroundTransparency = 1; sub.TextColor3 = (tier == "paid") and Color3.fromRGB(255,215,0) or Color3.fromRGB(150,130,200); sub.Font = Enum.Font.GothamBold; sub.TextSize = 9; sub.TextXAlignment = Enum.TextXAlignment.Left; sub.Parent = header
+    local sub = Instance.new("TextLabel"); sub.Text = "v57.6 · tier: " .. tier:upper(); sub.Size = UDim2.new(1, -46, 0, 14); sub.Position = UDim2.new(0, 14, 0, 30); sub.BackgroundTransparency = 1; sub.TextColor3 = (tier == "paid") and Color3.fromRGB(255,215,0) or Color3.fromRGB(150,130,200); sub.Font = Enum.Font.GothamBold; sub.TextSize = 9; sub.TextXAlignment = Enum.TextXAlignment.Left; sub.Parent = header
     local close = Instance.new("TextButton"); close.Size = UDim2.new(0, 28, 0, 28); close.Position = UDim2.new(1, -34, 0, 10); close.BackgroundTransparency = 1; close.Text = "×"; close.TextColor3 = Color3.fromRGB(240,100,100); close.Font = Enum.Font.GothamBlack; close.TextSize = 20; close.Parent = header
     close.MouseButton1Click:Connect(function() frame.Visible = false; saveState() end)
 
@@ -852,7 +870,7 @@ function PiThub.buildUI()
             keyLbl.Text = "KEY: " .. tier:upper()
             keySub.Text = (tier == "paid") and "premium tier active" or "type FREE or paid key"
             keyLbl.TextColor3 = (tier == "paid") and Color3.fromRGB(255,215,0) or Color3.fromRGB(220,200,240)
-            sub.Text = "v57.5 · tier: " .. tier:upper()
+            sub.Text = "v57.6 · tier: " .. tier:upper()
             sub.TextColor3 = (tier == "paid") and Color3.fromRGB(255,215,0) or Color3.fromRGB(150,130,200)
             bg:Destroy()
         end)
@@ -868,7 +886,7 @@ function PiThub.buildUI()
     toggle("State Persist", "save toggles between sessions", 6, function() return CFG.STATE_PERSIST end, function(v) CFG.STATE_PERSIST = v end, Color3.fromRGB(200,160,255))
     toggle("Server Hop", "no items 5s / no pickup 10s", 7, function() return CFG.SERVER_HOP_ENABLED end, function(v) CFG.SERVER_HOP_ENABLED = v end, Color3.fromRGB(255,160,80), true)
     toggle("Auto Skip Menu", "skip YBA start screen", 8, function() return CFG.AUTO_SKIP_MENU end, function(v) CFG.AUTO_SKIP_MENU = v end, Color3.fromRGB(120,220,255))
-    toggle("Auto Execute", "start farm on load", 9, function() return CFG.AUTO_EXECUTE end, function(v) CFG.AUTO_EXECUTE = v end, Color3.fromRGB(255,120,120))
+    toggle("Auto Execute", "resume saved toggles on load", 9, function() return CFG.AUTO_EXECUTE end, function(v) CFG.AUTO_EXECUTE = v end, Color3.fromRGB(255,120,120))
 
     local ft = Instance.new("TextLabel"); ft.Text = string.format("cache %d · bypass %s · tier %s", #itemCache, bypassActive and "OK" or "OFF", tier:upper()); ft.Size = UDim2.new(1,-20,0,18); ft.Position = UDim2.new(0,10,1,-24); ft.BackgroundTransparency = 1; ft.TextColor3 = (tier == "paid") and Color3.fromRGB(255,215,0) or Color3.fromRGB(140,220,160); ft.Font = Enum.Font.GothamBold; ft.TextSize = 9; ft.TextXAlignment = Enum.TextXAlignment.Left; ft.Parent = frame
 
@@ -888,10 +906,48 @@ if CFG.AUTO_RECONNECT then pcall(function() LP.OnTeleport:Connect(function(s) if
 loadState()
 applyTierProfile(tier)
 
+-- ============ AUTO-SAVE GUARD ============
+local function forceSave()
+    if not CFG.STATE_PERSIST or not canPersist() then return end
+    local data = {}
+    for k, v in pairs(CFG) do
+        if type(v) == "boolean" then data[k] = v end
+    end
+    data._savedAt = os.time()
+    pcall(function() writefile(STATE_FILE, HttpService:JSONEncode(data)) end)
+end
+
+pcall(function()
+    game:BindToClose(function() forceSave() end)
+end)
+pcall(function()
+    LP.AncestryChanged:Connect(function(_, parent)
+        if not parent then forceSave() end
+    end)
+end)
+
+-- second-chance restore if first pass missed
+if canPersist() and isfile(STATE_FILE) then
+    local ok, raw = pcall(readfile, STATE_FILE)
+    if ok and raw and raw ~= "" then
+        pcall(function()
+            local d = HttpService:JSONDecode(raw)
+            if d then
+                local any = false
+                for k, v in pairs(d) do
+                    if k ~= "_savedAt" and CFG[k] ~= nil and type(v) == "boolean" then
+                        CFG[k] = v; any = true
+                    end
+                end
+                if any then log("state force-restored") end
+            end
+        end)
+    end
+end
+
+-- AUTO_EXECUTE now respects saved toggles instead of forcing them
 if CFG.AUTO_EXECUTE then
-    CFG.AUTO_FARM = true; CFG.AUTO_SELL = true
-    if isPaid() then CFG.AUTO_BUY_LUCKY = true end
-    log("AUTO_EXECUTE ON")
+    log("AUTO_EXECUTE: saved toggles will drive farm/sell/esp")
 end
 
 hopState.lastPickupAt = now()
@@ -903,4 +959,4 @@ task.spawn(function() while true do task.wait(CFG.BUY_INTERVAL); if CFG.AUTO_BUY
 task.spawn(function() while true do task.wait(0.6); pcall(updateESP) end end)
 
 safeRun("UI", PiThub.buildUI)
-log("v57.5 launched. tier:", tier, "| bypass:", bypassActive and "ACTIVE" or "INACTIVE", "6767.")
+log("v57.6 launched. tier:", tier, "| bypass:", bypassActive and "ACTIVE" or "INACTIVE", "| autosave: ON", "6767.")
