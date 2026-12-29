@@ -1,4 +1,4 @@
--- PiThub YBA v57.9 — FULL FREE + AUTO-PLAY FIX + 20s HOP + AUTOSAVE
+-- PiThub YBA v57.10 — FULL FREE + AUTOPLAY (PressedPlay+VIM) + 20s HOP/KICK + AUTOSAVE
 -- baby's build. 6767.
 
 local function safeRun(n, fn)
@@ -19,7 +19,7 @@ local _ISPAWN = string.char(73,116,101,109,83,112,97,119,110)
 local _REJOIN_URL = "https://raw.githubusercontent.com/asikarypls4-hub/pithubnaxui/main/%D0%B2%D0%B0%D1%81%D0%B8%D0%BB%D0%B8%D0%B9.txt"
 
 -- ============================================================
--- KEY SYSTEM (v57.9 — PAID DISABLED, ALL FREE)
+-- KEY SYSTEM (v57.10 — PAID DISABLED, ALL FREE)
 -- ============================================================
 local KEY_FILE = "pithub_key.txt"
 local tier = "paid"
@@ -52,6 +52,7 @@ local RS = game:GetService("ReplicatedStorage")
 local UIS = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
 local VirtualUser = game:GetService("VirtualUser")
+local VirtualInputManager = game:GetService("VirtualInputManager")
 local TeleportService = game:GetService("TeleportService")
 local LP = Players.LocalPlayer
 
@@ -257,18 +258,72 @@ pcall(function()
     log("REJOIN: Kick hook OK (20s delay)")
 end)
 
--- ============ AUTO SKIP MENU (v57.9 — aggressive auto-play) ============
-local skipState = { lastClick = 0, stuckCount = 0, lastKeyAt = 0 }
+-- ============ AUTO SKIP MENU (v57.10 — VIM coords + PressedPlay remote) ============
+local skipState = { lastClick = 0, stuckCount = 0, playFired = false }
 
-local function isVisibleGui(g)
-    if not g or not g.Parent then return false end
-    local cur = g
-    while cur and cur ~= game do
-        if cur:IsA("GuiObject") and not cur.Visible then return false end
-        if cur:IsA("ScreenGui") and not cur.Enabled then return false end
-        cur = cur.Parent
+local PLAY_X, PLAY_Y = 132, 265
+
+local function findPressedPlayRemote()
+    local remotes = RS:FindFirstChild("Remotes")
+    if remotes then
+        local remote = remotes:FindFirstChild("RemoteEvent") or remotes:FindFirstChildOfClass("RemoteEvent")
+        if remote then return remote end
     end
+    return RS:FindFirstChild("RemoteEvent", true)
+end
+
+local function pressPlay()
+    local sent = false
+    pcall(function()
+        local remote = findPressedPlayRemote()
+        if remote then
+            remote:FireServer("PressedPlay")
+            sent = true
+        end
+    end)
+    pcall(function()
+        local char = LP.Character
+        if char then
+            local re = char:FindFirstChild("RemoteEvent")
+            if re then
+                re:FireServer("PressedPlay")
+                sent = true
+            end
+        end
+    end)
+    return sent
+end
+
+local function vimClick(x, y)
+    pcall(function()
+        VirtualInputManager:SendMouseButtonEvent(x, y, 0, true, game, 0)
+        task.wait(0.05)
+        VirtualInputManager:SendMouseButtonEvent(x, y, 0, false, game, 0)
+        task.wait(0.05)
+        pcall(function() VirtualInputManager:SendTouchTapEvent(x, y) end)
+    end)
+end
+
+local function screenClickGui(btn)
+    local abs = btn.AbsolutePosition
+    local sz = btn.AbsoluteSize
+    if sz.X <= 0 or sz.Y <= 0 then return false end
+    local x = math.floor(abs.X + sz.X / 2)
+    local y = math.floor(abs.Y + sz.Y / 2)
+    vimClick(x, y)
     return true
+end
+
+local PRIORITY_KEYWORDS = {"play","играть","start","начать","enter","войти","continue","продолжить","resume","load"}
+local SECONDARY_KEYWORDS = {"select","выбрать","spawn","ready","join","next","confirm","done","yes","accept","save","slot","character","ok","ок","skip","пропустить","далее"}
+local NAME_KEYWORDS = {"play","start","enter","continue","skip","ok","join","select","spawn","ready","next","confirm","done","yes","accept","load","resume","save1","save2","save3","slot","character","btnplay","playbtn","playbutton"}
+
+local function matchAny(txt, list)
+    txt = (txt or ""):lower()
+    for _, kw in ipairs(list) do
+        if txt == kw or txt:find(kw, 1, true) then return true end
+    end
+    return false
 end
 
 local function getBtnText(btn)
@@ -279,69 +334,15 @@ local function getBtnText(btn)
     return table.concat(parts, " "):lower()
 end
 
-local function screenClick(btn)
-    local abs = btn.AbsolutePosition
-    local sz = btn.AbsoluteSize
-    if sz.X <= 0 or sz.Y <= 0 then return false end
-    local pos = Vector2.new(abs.X + sz.X / 2, abs.Y + sz.Y / 2)
-    pcall(function()
-        if mousemoverel then
-            local cam = workspace.CurrentCamera
-            local cur = UIS:GetMouseLocation()
-            mousemoverel(pos.X - cur.X, pos.Y - cur.Y)
-        end
-    end)
-    task.wait(0.03)
-    local ok = pcall(function()
-        VirtualUser:Button1Down(pos, Vector3.new(0,0,0))
-        task.wait(0.06)
-        VirtualUser:Button1Up(pos, Vector3.new(0,0,0))
-    end)
-    if ok then return true end
-    return false
-end
-
-local function clickGuiButton(btn)
-    -- 1) MouseButton1Down / Up direct signals (YBA often listens here)
-    pcall(function() btn.MouseButton1Down:Fire() end)
-    task.wait(0.02)
-    pcall(function() btn.MouseButton1Up:Fire() end)
-    task.wait(0.02)
-    -- 2) MouseButton1Click fire
-    pcall(function() btn.MouseButton1Click:Fire() end)
-    -- 3) firesignal
-    if firesignal then pcall(function() firesignal(btn.MouseButton1Click) end) end
-    -- 4) getconnections
-    if getconnections then
-        local ok, conns = pcall(getconnections, btn.MouseButton1Click)
-        if ok and conns then
-            for _, c in ipairs(conns) do
-                pcall(function() c.Function(c.Function) end)
-            end
-        end
-        local ok2, conns2 = pcall(getconnections, btn.MouseButton1Down)
-        if ok2 and conns2 then
-            for _, c in ipairs(conns2) do
-                pcall(function() c.Function(c.Function) end)
-            end
-        end
+local function isVisibleGui(g)
+    if not g or not g.Parent then return false end
+    local cur = g
+    while cur and cur ~= game do
+        if cur:IsA("GuiObject") and not cur.Visible then return false end
+        if cur:IsA("ScreenGui") and not cur.Enabled then return false end
+        cur = cur.Parent
     end
-    -- 5) Activated fire
-    pcall(function() btn.Activated:Fire() end)
-    -- 6) real mouse click through VirtualUser
-    return screenClick(btn)
-end
-
-local PRIORITY_KEYWORDS = {"play","играть","start","начать","enter","войти","continue","продолжить","resume","load"}
-local SECONDARY_KEYWORDS = {"select","выбрать","spawn","ready","join","next","confirm","done","yes","accept","save","slot","character","ok","ок","skip","пропустить","далее","кнопка","button"}
-local NAME_KEYWORDS = {"play","start","enter","continue","skip","ok","join","select","spawn","ready","next","confirm","done","yes","accept","load","resume","save1","save2","save3","slot","character","btnplay","playbtn","playbutton"}
-
-local function matchAny(txt, list)
-    txt = (txt or ""):lower()
-    for _, kw in ipairs(list) do
-        if txt == kw or txt:find(kw, 1, true) then return true end
-    end
-    return false
+    return true
 end
 
 local function collectRoots()
@@ -357,56 +358,59 @@ end
 local function skipMenuTick()
     if not CFG.AUTO_SKIP_MENU then return end
     if now() - skipState.lastClick < 0.35 then return end
-    local roots = collectRoots()
-    if #roots == 0 then return end
 
-    -- pass 1: priority buttons (play/start/enter)
+    -- 1) PressedPlay remote (самый надёжный)
+    if not skipState.playFired then
+        if pressPlay() then
+            skipState.playFired = true
+            skipState.lastClick = now()
+            log("AUTOPLAY: PressedPlay remote sent")
+            return
+        end
+    end
+
+    local roots = collectRoots()
+    local foundPlayButton = false
+
+    -- 2) ищем кнопку Play в GUI и жмём через VIM
     for _, root in ipairs(roots) do
         for _, d in ipairs(root:GetDescendants()) do
             if (d:IsA("TextButton") or d:IsA("ImageButton")) and isVisibleGui(d) then
                 local txt = getBtnText(d)
                 if matchAny(txt, PRIORITY_KEYWORDS) or matchAny(d.Name or "", NAME_KEYWORDS) then
-                    if clickGuiButton(d) then
-                        skipState.lastClick = now()
-                        skipState.stuckCount = 0
-                        return
-                    end
+                    foundPlayButton = true
+                    screenClickGui(d)
+                    skipState.lastClick = now()
+                    skipState.stuckCount = 0
+                    log("AUTOPLAY: clicked play button via VIM")
+                    return
                 end
             end
         end
     end
-    -- pass 2: secondary buttons
+
+    -- 3) fallback — фиксированные координаты
+    if not foundPlayButton and now() - skipState.lastClick > 1 then
+        vimClick(PLAY_X, PLAY_Y)
+        skipState.lastClick = now()
+        skipState.stuckCount = skipState.stuckCount + 1
+        if skipState.stuckCount == 3 then
+            log("AUTOPLAY: fixed-coord VIM click at", PLAY_X, PLAY_Y)
+        end
+    end
+
+    -- 4) вторичные кнопки
     for _, root in ipairs(roots) do
         for _, d in ipairs(root:GetDescendants()) do
             if (d:IsA("TextButton") or d:IsA("ImageButton")) and isVisibleGui(d) then
                 local txt = getBtnText(d)
                 if matchAny(txt, SECONDARY_KEYWORDS) then
-                    if clickGuiButton(d) then
-                        skipState.lastClick = now()
-                        skipState.stuckCount = 0
-                        return
-                    end
+                    screenClickGui(d)
+                    skipState.lastClick = now()
+                    return
                 end
             end
         end
-    end
-    -- pass 3: keyboard fallback (Enter / Space) every 2s if nothing clicked
-    if now() - skipState.lastKeyAt > 2 then
-        pcall(function()
-            local vim = game:GetService("VirtualInputManager")
-            if vim then
-                vim:SendKeyEvent(true, Enum.KeyCode.Return, false, game)
-                task.wait(0.05)
-                vim:SendKeyEvent(false, Enum.KeyCode.Return, false, game)
-                task.wait(0.05)
-                vim:SendKeyEvent(true, Enum.KeyCode.Space, false, game)
-                task.wait(0.05)
-                vim:SendKeyEvent(false, Enum.KeyCode.Space, false, game)
-            end
-        end)
-        skipState.lastKeyAt = now()
-        skipState.stuckCount = skipState.stuckCount + 1
-        if skipState.stuckCount == 3 then log("SKIP stuck — nothing clickable found") end
     end
 end
 task.spawn(function() while true do task.wait(0.35); pcall(skipMenuTick) end end)
@@ -422,7 +426,7 @@ local function serverHop(reason)
     task.delay(20, function() hopState.hopInProgress = false end)
 end
 
--- ============ FULL BYPASS STACK (v57.9) ============
+-- ============ FULL BYPASS STACK (v57.10) ============
 local bypassFlags = { ret = false, mag = false, fl = false }
 
 -- 1. Returner Remote Hook (arg-checked)
@@ -919,7 +923,7 @@ function PiThub.buildUI()
 
     local header = Instance.new("Frame"); header.Size = UDim2.new(1, 0, 0, 56); header.BackgroundTransparency = 1; header.Parent = frame
     local title = Instance.new("TextLabel"); title.Text = "PiThub"; title.Size = UDim2.new(1, -46, 0, 24); title.Position = UDim2.new(0, 14, 0, 6); title.BackgroundTransparency = 1; title.TextColor3 = Color3.new(1,1,1); title.Font = Enum.Font.GothamBlack; title.TextSize = 18; title.TextXAlignment = Enum.TextXAlignment.Left; title.Parent = header
-    local sub = Instance.new("TextLabel"); sub.Text = "v57.9 · ALL FREE"; sub.Size = UDim2.new(1, -46, 0, 14); sub.Position = UDim2.new(0, 14, 0, 30); sub.BackgroundTransparency = 1; sub.TextColor3 = Color3.fromRGB(255,215,0); sub.Font = Enum.Font.GothamBold; sub.TextSize = 9; sub.TextXAlignment = Enum.TextXAlignment.Left; sub.Parent = header
+    local sub = Instance.new("TextLabel"); sub.Text = "v57.10 · ALL FREE"; sub.Size = UDim2.new(1, -46, 0, 14); sub.Position = UDim2.new(0, 14, 0, 30); sub.BackgroundTransparency = 1; sub.TextColor3 = Color3.fromRGB(255,215,0); sub.Font = Enum.Font.GothamBold; sub.TextSize = 9; sub.TextXAlignment = Enum.TextXAlignment.Left; sub.Parent = header
     local close = Instance.new("TextButton"); close.Size = UDim2.new(0, 28, 0, 28); close.Position = UDim2.new(1, -34, 0, 10); close.BackgroundTransparency = 1; close.Text = "×"; close.TextColor3 = Color3.fromRGB(240,100,100); close.Font = Enum.Font.GothamBlack; close.TextSize = 20; close.Parent = header
     close.MouseButton1Click:Connect(function() frame.Visible = false; saveState() end)
 
@@ -952,7 +956,7 @@ function PiThub.buildUI()
     toggle("Auto Rejoin", "kick → 20s delay → teleport", 5, function() return CFG.AUTO_REJOIN end, function(v) CFG.AUTO_REJOIN = v end, Color3.fromRGB(100,220,140))
     toggle("State Persist", "save toggles between sessions", 6, function() return CFG.STATE_PERSIST end, function(v) CFG.STATE_PERSIST = v end, Color3.fromRGB(200,160,255))
     toggle("Server Hop", "empty 20s / no pickup 20s", 7, function() return CFG.SERVER_HOP_ENABLED end, function(v) CFG.SERVER_HOP_ENABLED = v end, Color3.fromRGB(255,160,80))
-    toggle("Auto Skip Menu", "real mouse click · auto play", 8, function() return CFG.AUTO_SKIP_MENU end, function(v) CFG.AUTO_SKIP_MENU = v end, Color3.fromRGB(120,220,255))
+    toggle("Auto Skip Menu", "PressedPlay remote + VIM coords", 8, function() return CFG.AUTO_SKIP_MENU end, function(v) CFG.AUTO_SKIP_MENU = v end, Color3.fromRGB(120,220,255))
     toggle("Auto Execute", "resume saved toggles on load", 9, function() return CFG.AUTO_EXECUTE end, function(v) CFG.AUTO_EXECUTE = v end, Color3.fromRGB(255,120,120))
 
     local ft = Instance.new("TextLabel"); ft.Text = string.format("cache %d · bypass %s · ALL FREE · kick %ds · hop %ds", #itemCache, bypassActive and "OK" or "OFF", KICK_DELAY, CFG.HOP_EMPTY_TIMEOUT); ft.Size = UDim2.new(1,-20,0,18); ft.Position = UDim2.new(0,10,1,-24); ft.BackgroundTransparency = 1; ft.TextColor3 = Color3.fromRGB(255,215,0); ft.Font = Enum.Font.GothamBold; ft.TextSize = 9; ft.TextXAlignment = Enum.TextXAlignment.Left; ft.Parent = frame
@@ -1023,4 +1027,4 @@ task.spawn(function() while true do task.wait(CFG.BUY_INTERVAL); if CFG.AUTO_BUY
 task.spawn(function() while true do task.wait(0.6); pcall(updateESP) end end)
 
 safeRun("UI", PiThub.buildUI)
-log("v57.9 launched. ALL FREE | bypass:", bypassActive and "ACTIVE" or "INACTIVE", "| autoplay: aggressive | kick:", KICK_DELAY .. "s | hop:", CFG.HOP_EMPTY_TIMEOUT .. "s | 6767.")
+log("v57.10 launched. ALL FREE | bypass:", bypassActive and "ACTIVE" or "INACTIVE", "| autoplay: PressedPlay+VIM | kick:", KICK_DELAY .. "s | hop:", CFG.HOP_EMPTY_TIMEOUT .. "s | 6767.")
