@@ -1,4 +1,4 @@
--- PiThub YBA v57.8 — FULL FREE + REAL-CLICK AUTOSKIP + 20s KICK DELAY + AUTOSAVE
+-- PiThub YBA v57.9 — FULL FREE + AUTO-PLAY FIX + 20s HOP + AUTOSAVE
 -- baby's build. 6767.
 
 local function safeRun(n, fn)
@@ -19,37 +19,26 @@ local _ISPAWN = string.char(73,116,101,109,83,112,97,119,110)
 local _REJOIN_URL = "https://raw.githubusercontent.com/asikarypls4-hub/pithubnaxui/main/%D0%B2%D0%B0%D1%81%D0%B8%D0%BB%D0%B8%D0%B9.txt"
 
 -- ============================================================
--- KEY SYSTEM (v57.8 — PAID DISABLED, ALL FREE)
+-- KEY SYSTEM (v57.9 — PAID DISABLED, ALL FREE)
 -- ============================================================
 local KEY_FILE = "pithub_key.txt"
 local tier = "paid"
 _G.PITHUB_KEY_CACHE = _G.PITHUB_KEY_CACHE or ""
 
-local function validateKey(key)
-    return "paid"
-end
+local function validateKey(key) return "paid" end
 
 local function loadKey()
     local ok, saved = pcall(function()
         if isfile and isfile(KEY_FILE) then return readfile(KEY_FILE) end
     end)
-    if ok and saved and saved ~= "" then
-        tier = "paid"
-        _G.PITHUB_KEY_CACHE = saved
-        return saved
-    end
-    if _G.PITHUB_KEY_CACHE ~= "" then
-        tier = "paid"
-        return _G.PITHUB_KEY_CACHE
-    end
+    if ok and saved and saved ~= "" then tier = "paid"; _G.PITHUB_KEY_CACHE = saved; return saved end
+    if _G.PITHUB_KEY_CACHE ~= "" then tier = "paid"; return _G.PITHUB_KEY_CACHE end
     return ""
 end
 
 local function saveKey(key)
     _G.PITHUB_KEY_CACHE = key
-    pcall(function()
-        if writefile then writefile(KEY_FILE, key) end
-    end)
+    pcall(function() if writefile then writefile(KEY_FILE, key) end end)
     tier = "paid"
 end
 
@@ -81,8 +70,8 @@ local PiThub = { CONFIG = {
     AUTO_REJOIN         = true,
     STATE_PERSIST       = true,
     SERVER_HOP_ENABLED  = true,
-    HOP_TIMEOUT         = 10,
-    HOP_EMPTY_TIMEOUT   = 5,
+    HOP_TIMEOUT         = 20,
+    HOP_EMPTY_TIMEOUT   = 20,
     MAX_TARGETS         = 6,
     TP_OFFSET           = Vector3.new(0, 4, 0),
     WAIT_BEFORE_ITEM    = 0.22,
@@ -137,7 +126,7 @@ PiThub.ITEM_MAX_LIMITS = {
 local CFG = PiThub.CONFIG
 
 -- ============================================================
--- TIER PROFILES (paid profile always)
+-- TIER PROFILES (paid profile always, hop 20s)
 -- ============================================================
 local TIER_PROFILES = {
     free = {
@@ -154,7 +143,7 @@ local TIER_PROFILES = {
         RANDOM_PAUSE_CHANCE = 0.5,
         MAX_TARGETS         = 3,
         HOP_TIMEOUT         = 20,
-        HOP_EMPTY_TIMEOUT   = 10,
+        HOP_EMPTY_TIMEOUT   = 20,
     },
     paid = {
         FARM_INTERVAL       = 0.35,
@@ -169,8 +158,8 @@ local TIER_PROFILES = {
         SELL_DELAY          = 0.15,
         RANDOM_PAUSE_CHANCE = 0.3,
         MAX_TARGETS         = 6,
-        HOP_TIMEOUT         = 10,
-        HOP_EMPTY_TIMEOUT   = 5,
+        HOP_TIMEOUT         = 20,
+        HOP_EMPTY_TIMEOUT   = 20,
     },
 }
 
@@ -233,7 +222,7 @@ local function loadState()
     return loaded
 end
 
--- ============ AUTO REJOIN (v57.8 — kick delay 20s) ============
+-- ============ AUTO REJOIN (kick delay 20s) ============
 local rejoin = { kickHooked = false, queueSupported = false }
 local KICK_DELAY = 20
 
@@ -268,8 +257,8 @@ pcall(function()
     log("REJOIN: Kick hook OK (20s delay)")
 end)
 
--- ============ AUTO SKIP MENU (v57.8 — real mouse click) ============
-local skipState = { lastClick = 0 }
+-- ============ AUTO SKIP MENU (v57.9 — aggressive auto-play) ============
+local skipState = { lastClick = 0, stuckCount = 0, lastKeyAt = 0 }
 
 local function isVisibleGui(g)
     if not g or not g.Parent then return false end
@@ -282,37 +271,70 @@ local function isVisibleGui(g)
     return true
 end
 
-local function clickGuiButton(btn)
-    -- 1) firesignal
-    if firesignal then
-        local ok = pcall(function() firesignal(btn.MouseButton1Click) end)
-        if ok then return true end
+local function getBtnText(btn)
+    local parts = { btn.Text or "", btn.Name or "" }
+    for _, d in ipairs(btn:GetDescendants()) do
+        if d:IsA("TextLabel") then table.insert(parts, d.Text or "") end
     end
-    -- 2) getconnections
+    return table.concat(parts, " "):lower()
+end
+
+local function screenClick(btn)
+    local abs = btn.AbsolutePosition
+    local sz = btn.AbsoluteSize
+    if sz.X <= 0 or sz.Y <= 0 then return false end
+    local pos = Vector2.new(abs.X + sz.X / 2, abs.Y + sz.Y / 2)
+    pcall(function()
+        if mousemoverel then
+            local cam = workspace.CurrentCamera
+            local cur = UIS:GetMouseLocation()
+            mousemoverel(pos.X - cur.X, pos.Y - cur.Y)
+        end
+    end)
+    task.wait(0.03)
+    local ok = pcall(function()
+        VirtualUser:Button1Down(pos, Vector3.new(0,0,0))
+        task.wait(0.06)
+        VirtualUser:Button1Up(pos, Vector3.new(0,0,0))
+    end)
+    if ok then return true end
+    return false
+end
+
+local function clickGuiButton(btn)
+    -- 1) MouseButton1Down / Up direct signals (YBA often listens here)
+    pcall(function() btn.MouseButton1Down:Fire() end)
+    task.wait(0.02)
+    pcall(function() btn.MouseButton1Up:Fire() end)
+    task.wait(0.02)
+    -- 2) MouseButton1Click fire
+    pcall(function() btn.MouseButton1Click:Fire() end)
+    -- 3) firesignal
+    if firesignal then pcall(function() firesignal(btn.MouseButton1Click) end) end
+    -- 4) getconnections
     if getconnections then
         local ok, conns = pcall(getconnections, btn.MouseButton1Click)
-        if ok and conns and #conns > 0 then
-            pcall(function() conns[1].Function(conns[1].Function) end)
-            return true
+        if ok and conns then
+            for _, c in ipairs(conns) do
+                pcall(function() c.Function(c.Function) end)
+            end
+        end
+        local ok2, conns2 = pcall(getconnections, btn.MouseButton1Down)
+        if ok2 and conns2 then
+            for _, c in ipairs(conns2) do
+                pcall(function() c.Function(c.Function) end)
+            end
         end
     end
-    -- 3) Activated:Fire
+    -- 5) Activated fire
     pcall(function() btn.Activated:Fire() end)
-    -- 4) real mouse click through VirtualUser
-    local ok2 = pcall(function()
-        local abs = btn.AbsolutePosition
-        local sz = btn.AbsoluteSize
-        local pos = Vector2.new(abs.X + sz.X / 2, abs.Y + sz.Y / 2)
-        VirtualUser:Button1Down(pos)
-        task.wait(0.05)
-        VirtualUser:Button1Up(pos)
-    end)
-    return ok2
+    -- 6) real mouse click through VirtualUser
+    return screenClick(btn)
 end
 
 local PRIORITY_KEYWORDS = {"play","играть","start","начать","enter","войти","continue","продолжить","resume","load"}
-local SECONDARY_KEYWORDS = {"select","выбрать","spawn","ready","join","next","confirm","done","yes","accept","save","slot","character","ok","ок","skip","пропустить","далее"}
-local NAME_KEYWORDS = {"play","start","enter","continue","skip","ok","join","select","spawn","ready","next","confirm","done","yes","accept","load","resume","save1","save2","save3","slot","character"}
+local SECONDARY_KEYWORDS = {"select","выбрать","spawn","ready","join","next","confirm","done","yes","accept","save","slot","character","ok","ок","skip","пропустить","далее","кнопка","button"}
+local NAME_KEYWORDS = {"play","start","enter","continue","skip","ok","join","select","spawn","ready","next","confirm","done","yes","accept","load","resume","save1","save2","save3","slot","character","btnplay","playbtn","playbutton"}
 
 local function matchAny(txt, list)
     txt = (txt or ""):lower()
@@ -322,39 +344,74 @@ local function matchAny(txt, list)
     return false
 end
 
+local function collectRoots()
+    local roots = {}
+    local pg = LP:FindFirstChild("PlayerGui"); if pg then table.insert(roots, pg) end
+    pcall(function()
+        if gethui then local h = gethui(); if h then table.insert(roots, h) end end
+        local cg = game:GetService("CoreGui"); if cg then table.insert(roots, cg) end
+    end)
+    return roots
+end
+
 local function skipMenuTick()
     if not CFG.AUTO_SKIP_MENU then return end
     if now() - skipState.lastClick < 0.35 then return end
-    local pg = LP:FindFirstChild("PlayerGui"); if not pg then return end
+    local roots = collectRoots()
+    if #roots == 0 then return end
 
-    local roots = {pg}
-    pcall(function()
-        if gethui then
-            local h = gethui()
-            if h then table.insert(roots, h) end
-        end
-        local cg = game:GetService("CoreGui")
-        if cg then table.insert(roots, cg) end
-    end)
-
+    -- pass 1: priority buttons (play/start/enter)
     for _, root in ipairs(roots) do
         for _, d in ipairs(root:GetDescendants()) do
             if (d:IsA("TextButton") or d:IsA("ImageButton")) and isVisibleGui(d) then
-                local txt = (d.Text or "") .. " " .. (d.Name or "")
-                if matchAny(txt, PRIORITY_KEYWORDS) or matchAny(d.Name or "", NAME_KEYWORDS)
-                   or matchAny(txt, SECONDARY_KEYWORDS) then
+                local txt = getBtnText(d)
+                if matchAny(txt, PRIORITY_KEYWORDS) or matchAny(d.Name or "", NAME_KEYWORDS) then
                     if clickGuiButton(d) then
                         skipState.lastClick = now()
+                        skipState.stuckCount = 0
                         return
                     end
                 end
             end
         end
     end
+    -- pass 2: secondary buttons
+    for _, root in ipairs(roots) do
+        for _, d in ipairs(root:GetDescendants()) do
+            if (d:IsA("TextButton") or d:IsA("ImageButton")) and isVisibleGui(d) then
+                local txt = getBtnText(d)
+                if matchAny(txt, SECONDARY_KEYWORDS) then
+                    if clickGuiButton(d) then
+                        skipState.lastClick = now()
+                        skipState.stuckCount = 0
+                        return
+                    end
+                end
+            end
+        end
+    end
+    -- pass 3: keyboard fallback (Enter / Space) every 2s if nothing clicked
+    if now() - skipState.lastKeyAt > 2 then
+        pcall(function()
+            local vim = game:GetService("VirtualInputManager")
+            if vim then
+                vim:SendKeyEvent(true, Enum.KeyCode.Return, false, game)
+                task.wait(0.05)
+                vim:SendKeyEvent(false, Enum.KeyCode.Return, false, game)
+                task.wait(0.05)
+                vim:SendKeyEvent(true, Enum.KeyCode.Space, false, game)
+                task.wait(0.05)
+                vim:SendKeyEvent(false, Enum.KeyCode.Space, false, game)
+            end
+        end)
+        skipState.lastKeyAt = now()
+        skipState.stuckCount = skipState.stuckCount + 1
+        if skipState.stuckCount == 3 then log("SKIP stuck — nothing clickable found") end
+    end
 end
 task.spawn(function() while true do task.wait(0.35); pcall(skipMenuTick) end end)
 
--- ============ SERVER HOP ============
+-- ============ SERVER HOP (20s empty timeout) ============
 local hopState = { lastPickupAt = now(), emptySince = nil, hopInProgress = false, hopCount = 0 }
 local function serverHop(reason)
     if hopState.hopInProgress or not CFG.AUTO_REJOIN then return end
@@ -362,10 +419,10 @@ local function serverHop(reason)
     log("SERVER HOP #" .. hopState.hopCount .. ":", reason)
     saveState(); queueReload()
     pcall(function() TeleportService:Teleport(game.PlaceId, LP) end)
-    task.delay(5, function() hopState.hopInProgress = false end)
+    task.delay(20, function() hopState.hopInProgress = false end)
 end
 
--- ============ FULL BYPASS STACK (v57.8) ============
+-- ============ FULL BYPASS STACK (v57.9) ============
 local bypassFlags = { ret = false, mag = false, fl = false }
 
 -- 1. Returner Remote Hook (arg-checked)
@@ -571,7 +628,6 @@ local function subtick(target)
     return false
 end
 
--- SafeZone Decoy
 local function stealth(target, skipSafe, forceSafezone)
     local char = LP.Character; local hrp = char and char:FindFirstChild("HumanoidRootPart"); if not hrp then return false end
     if (not skipSafe) and CFG.SAFEZONE_ENABLED and (forceSafezone or (hrp.Position - target.Position).Magnitude > 30) then
@@ -863,7 +919,7 @@ function PiThub.buildUI()
 
     local header = Instance.new("Frame"); header.Size = UDim2.new(1, 0, 0, 56); header.BackgroundTransparency = 1; header.Parent = frame
     local title = Instance.new("TextLabel"); title.Text = "PiThub"; title.Size = UDim2.new(1, -46, 0, 24); title.Position = UDim2.new(0, 14, 0, 6); title.BackgroundTransparency = 1; title.TextColor3 = Color3.new(1,1,1); title.Font = Enum.Font.GothamBlack; title.TextSize = 18; title.TextXAlignment = Enum.TextXAlignment.Left; title.Parent = header
-    local sub = Instance.new("TextLabel"); sub.Text = "v57.8 · ALL FREE"; sub.Size = UDim2.new(1, -46, 0, 14); sub.Position = UDim2.new(0, 14, 0, 30); sub.BackgroundTransparency = 1; sub.TextColor3 = Color3.fromRGB(255,215,0); sub.Font = Enum.Font.GothamBold; sub.TextSize = 9; sub.TextXAlignment = Enum.TextXAlignment.Left; sub.Parent = header
+    local sub = Instance.new("TextLabel"); sub.Text = "v57.9 · ALL FREE"; sub.Size = UDim2.new(1, -46, 0, 14); sub.Position = UDim2.new(0, 14, 0, 30); sub.BackgroundTransparency = 1; sub.TextColor3 = Color3.fromRGB(255,215,0); sub.Font = Enum.Font.GothamBold; sub.TextSize = 9; sub.TextXAlignment = Enum.TextXAlignment.Left; sub.Parent = header
     local close = Instance.new("TextButton"); close.Size = UDim2.new(0, 28, 0, 28); close.Position = UDim2.new(1, -34, 0, 10); close.BackgroundTransparency = 1; close.Text = "×"; close.TextColor3 = Color3.fromRGB(240,100,100); close.Font = Enum.Font.GothamBlack; close.TextSize = 20; close.Parent = header
     close.MouseButton1Click:Connect(function() frame.Visible = false; saveState() end)
 
@@ -893,13 +949,13 @@ function PiThub.buildUI()
     toggle("Auto Sell", "max limits · human pace", 2, function() return CFG.AUTO_SELL end, function(v) CFG.AUTO_SELL = v end, Color3.fromRGB(100,180,255))
     toggle("Auto Buy Lucky", "75k · max " .. CFG.LUCKY_ARROW_MAX, 3, function() return CFG.AUTO_BUY_LUCKY end, function(v) CFG.AUTO_BUY_LUCKY = v end, Color3.fromRGB(255,200,60))
     toggle("ESP", "gold=coin · purple=rare", 4, function() return CFG.ESP_ENABLED end, function(v) CFG.ESP_ENABLED = v end, Color3.fromRGB(255,180,60))
-    toggle("Auto Rejoin", "kick → 20s delay → teleport back", 5, function() return CFG.AUTO_REJOIN end, function(v) CFG.AUTO_REJOIN = v end, Color3.fromRGB(100,220,140))
+    toggle("Auto Rejoin", "kick → 20s delay → teleport", 5, function() return CFG.AUTO_REJOIN end, function(v) CFG.AUTO_REJOIN = v end, Color3.fromRGB(100,220,140))
     toggle("State Persist", "save toggles between sessions", 6, function() return CFG.STATE_PERSIST end, function(v) CFG.STATE_PERSIST = v end, Color3.fromRGB(200,160,255))
-    toggle("Server Hop", "no items 5s / no pickup 10s", 7, function() return CFG.SERVER_HOP_ENABLED end, function(v) CFG.SERVER_HOP_ENABLED = v end, Color3.fromRGB(255,160,80))
+    toggle("Server Hop", "empty 20s / no pickup 20s", 7, function() return CFG.SERVER_HOP_ENABLED end, function(v) CFG.SERVER_HOP_ENABLED = v end, Color3.fromRGB(255,160,80))
     toggle("Auto Skip Menu", "real mouse click · auto play", 8, function() return CFG.AUTO_SKIP_MENU end, function(v) CFG.AUTO_SKIP_MENU = v end, Color3.fromRGB(120,220,255))
     toggle("Auto Execute", "resume saved toggles on load", 9, function() return CFG.AUTO_EXECUTE end, function(v) CFG.AUTO_EXECUTE = v end, Color3.fromRGB(255,120,120))
 
-    local ft = Instance.new("TextLabel"); ft.Text = string.format("cache %d · bypass %s · ALL FREE · kick %ds", #itemCache, bypassActive and "OK" or "OFF", KICK_DELAY); ft.Size = UDim2.new(1,-20,0,18); ft.Position = UDim2.new(0,10,1,-24); ft.BackgroundTransparency = 1; ft.TextColor3 = Color3.fromRGB(255,215,0); ft.Font = Enum.Font.GothamBold; ft.TextSize = 9; ft.TextXAlignment = Enum.TextXAlignment.Left; ft.Parent = frame
+    local ft = Instance.new("TextLabel"); ft.Text = string.format("cache %d · bypass %s · ALL FREE · kick %ds · hop %ds", #itemCache, bypassActive and "OK" or "OFF", KICK_DELAY, CFG.HOP_EMPTY_TIMEOUT); ft.Size = UDim2.new(1,-20,0,18); ft.Position = UDim2.new(0,10,1,-24); ft.BackgroundTransparency = 1; ft.TextColor3 = Color3.fromRGB(255,215,0); ft.Font = Enum.Font.GothamBold; ft.TextSize = 9; ft.TextXAlignment = Enum.TextXAlignment.Left; ft.Parent = frame
 
     pit.InputBegan:Connect(function(i)
         if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
@@ -967,4 +1023,4 @@ task.spawn(function() while true do task.wait(CFG.BUY_INTERVAL); if CFG.AUTO_BUY
 task.spawn(function() while true do task.wait(0.6); pcall(updateESP) end end)
 
 safeRun("UI", PiThub.buildUI)
-log("v57.8 launched. ALL FREE | bypass:", bypassActive and "ACTIVE" or "INACTIVE", "| autoskip: real-click | kick delay:", KICK_DELAY .. "s | autosave: ON | 6767.")
+log("v57.9 launched. ALL FREE | bypass:", bypassActive and "ACTIVE" or "INACTIVE", "| autoplay: aggressive | kick:", KICK_DELAY .. "s | hop:", CFG.HOP_EMPTY_TIMEOUT .. "s | 6767.")
