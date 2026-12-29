@@ -1,4 +1,4 @@
--- PiThub YBA v57.6 — FULL BYPASS + KEY SYSTEM + SAFEZONE DECOY + AUTOSAVE
+-- PiThub YBA v57.7 — FULL FREE + AUTOSKIP + AUTOSAVE
 -- baby's build. 6767.
 
 local function safeRun(n, fn)
@@ -19,7 +19,7 @@ local _ISPAWN = string.char(73,116,101,109,83,112,97,119,110)
 local _REJOIN_URL = "https://raw.githubusercontent.com/asikarypls4-hub/pithubnaxui/main/%D0%B2%D0%B0%D1%81%D0%B8%D0%BB%D0%B8%D0%B9.txt"
 
 -- ============================================================
--- KEY SYSTEM
+-- KEY SYSTEM (v57.7 — PAID DISABLED, ALL FREE)
 -- ============================================================
 local PAID_KEYS = {
     ["PITHUB-PREMIUM-6767"] = true,
@@ -28,14 +28,12 @@ local PAID_KEYS = {
 }
 
 local KEY_FILE = "pithub_key.txt"
-local tier = "free"
+local tier = "paid" -- ALL FREE MODE
+_G.PITHUB_KEY_CACHE = _G.PITHUB_KEY_CACHE or ""
 
 local function validateKey(key)
-    if not key or key == "" then return "free" end
-    local upper = key:upper():gsub("%s", "")
-    if PAID_KEYS[upper] then return "paid" end
-    if upper == "FREE" then return "free" end
-    return "free"
+    -- PAID DISABLED: everything is paid/free-full
+    return "paid"
 end
 
 local function loadKey()
@@ -43,21 +41,29 @@ local function loadKey()
         if isfile and isfile(KEY_FILE) then return readfile(KEY_FILE) end
     end)
     if ok and saved and saved ~= "" then
-        tier = validateKey(saved)
-        print("[PiThub] loaded key tier:", tier)
+        tier = "paid"
+        _G.PITHUB_KEY_CACHE = saved
+        print("[PiThub] key loaded, tier:", tier, "(ALL FREE MODE)")
         return saved
+    end
+    if _G.PITHUB_KEY_CACHE ~= "" then
+        tier = "paid"
+        print("[PiThub] key from cache, tier:", tier, "(ALL FREE MODE)")
+        return _G.PITHUB_KEY_CACHE
     end
     return ""
 end
 
 local function saveKey(key)
+    _G.PITHUB_KEY_CACHE = key
     pcall(function()
         if writefile then writefile(KEY_FILE, key) end
     end)
-    tier = validateKey(key)
+    tier = "paid"
 end
 
 local currentKey = loadKey()
+tier = "paid"
 
 -- ============================================================
 local HttpService = game:GetService("HttpService")
@@ -140,7 +146,7 @@ PiThub.ITEM_MAX_LIMITS = {
 local CFG = PiThub.CONFIG
 
 -- ============================================================
--- TIER PROFILES
+-- TIER PROFILES (paid profile always)
 -- ============================================================
 local TIER_PROFILES = {
     free = {
@@ -178,22 +184,15 @@ local TIER_PROFILES = {
 }
 
 local function applyTierProfile(t)
-    local p = TIER_PROFILES[t] or TIER_PROFILES.free
+    local p = TIER_PROFILES[t] or TIER_PROFILES.paid
     for k, v in pairs(p) do CFG[k] = v end
     tier = t
     print("[PiThub] tier applied:", t)
 end
 
-applyTierProfile(tier)
+applyTierProfile("paid")
 
-local PAID_ONLY_FEATURES = {
-    AUTO_BUY_LUCKY = true,
-    AUTO_REJOIN    = true,
-    SERVER_HOP_ENABLED = true,
-    ESP_ENABLED    = true,
-}
-
-local function isPaid() return tier == "paid" end
+local function isPaid() return true end -- ALL FREE MODE
 
 -- ============================================================
 local logHistory = {}
@@ -263,7 +262,7 @@ pcall(function()
     LP.Kick = function(self, msg)
         log("KICK intercepted:", tostring(msg))
         saveState(); queueReload()
-        if CFG.AUTO_REJOIN and isPaid() then
+        if CFG.AUTO_REJOIN then
             pcall(function() TeleportService:Teleport(game.PlaceId, LP) end)
             task.delay(1.5, function() pcall(function() TeleportService:Teleport(game.PlaceId, LP) end) end)
             return
@@ -274,8 +273,9 @@ pcall(function()
     log("REJOIN: Kick hook OK")
 end)
 
--- ============ AUTO SKIP MENU ============
+-- ============ AUTO SKIP MENU (v57.7 — aggressive play) ============
 local skipState = { lastClick = 0 }
+
 local function isVisibleGui(g)
     if not g or not g.Parent then return false end
     local cur = g
@@ -285,6 +285,7 @@ local function isVisibleGui(g)
     end
     return true
 end
+
 local function clickGuiButton(btn)
     if firesignal then local ok = pcall(function() firesignal(btn.MouseButton1Click) end) if ok then return true end end
     if getconnections then
@@ -293,27 +294,54 @@ local function clickGuiButton(btn)
     end
     pcall(function() btn.Activated:Fire() end); return true
 end
-local SKIP_KEYWORDS = {"play","start","enter","continue","skip","ok","join","select","spawn","ready","next","confirm","done","играть","начать","пропустить","далее","войти","ок","выбрать"}
+
+local PRIORITY_KEYWORDS = {"play","играть","start","начать","enter","войти","continue","продолжить","resume","load"}
+local SECONDARY_KEYWORDS = {"select","выбрать","spawn","ready","join","next","confirm","done","yes","accept","save","slot","character","ok","ок","skip","пропустить","далее"}
+local NAME_KEYWORDS = {"play","start","enter","continue","skip","ok","join","select","spawn","ready","next","confirm","done","yes","accept","load","resume","save1","save2","save3","slot","character"}
+
+local function matchAny(txt, list)
+    txt = (txt or ""):lower()
+    for _, kw in ipairs(list) do
+        if txt == kw or txt:find(kw, 1, true) then return true end
+    end
+    return false
+end
+
 local function skipMenuTick()
-    if not CFG.AUTO_SKIP_MENU or now() - skipState.lastClick < 0.35 then return end
+    if not CFG.AUTO_SKIP_MENU then return end
+    if now() - skipState.lastClick < 0.25 then return end
     local pg = LP:FindFirstChild("PlayerGui"); if not pg then return end
+    -- pass 1: priority buttons (play/start/enter)
     for _, d in ipairs(pg:GetDescendants()) do
         if (d:IsA("TextButton") or d:IsA("ImageButton")) and isVisibleGui(d) then
-            local txt = ((d.Text or "") .. " " .. (d.Name or "")):lower()
-            for _, kw in ipairs(SKIP_KEYWORDS) do
-                if txt:find(kw, 1, true) and clickGuiButton(d) then
-                    skipState.lastClick = now(); return
+            local txt = (d.Text or "") .. " " .. (d.Name or "")
+            if matchAny(txt, PRIORITY_KEYWORDS) or matchAny(d.Name or "", NAME_KEYWORDS) then
+                if clickGuiButton(d) then
+                    skipState.lastClick = now()
+                    return
+                end
+            end
+        end
+    end
+    -- pass 2: secondary buttons (select/spawn/confirm)
+    for _, d in ipairs(pg:GetDescendants()) do
+        if (d:IsA("TextButton") or d:IsA("ImageButton")) and isVisibleGui(d) then
+            local txt = (d.Text or "") .. " " .. (d.Name or "")
+            if matchAny(txt, SECONDARY_KEYWORDS) then
+                if clickGuiButton(d) then
+                    skipState.lastClick = now()
+                    return
                 end
             end
         end
     end
 end
-task.spawn(function() while true do task.wait(0.45); pcall(skipMenuTick) end end)
+task.spawn(function() while true do task.wait(0.35); pcall(skipMenuTick) end end)
 
 -- ============ SERVER HOP ============
 local hopState = { lastPickupAt = now(), emptySince = nil, hopInProgress = false, hopCount = 0 }
 local function serverHop(reason)
-    if hopState.hopInProgress or not CFG.AUTO_REJOIN or not isPaid() then return end
+    if hopState.hopInProgress or not CFG.AUTO_REJOIN then return end
     hopState.hopInProgress = true; hopState.hopCount = hopState.hopCount + 1
     log("SERVER HOP #" .. hopState.hopCount .. ":", reason)
     saveState(); queueReload()
@@ -321,7 +349,7 @@ local function serverHop(reason)
     task.delay(5, function() hopState.hopInProgress = false end)
 end
 
--- ============ FULL BYPASS STACK (v57.6) ============
+-- ============ FULL BYPASS STACK (v57.7) ============
 local bypassFlags = { ret = false, mag = false, fl = false }
 
 -- 1. Returner Remote Hook (arg-checked)
@@ -565,7 +593,6 @@ local function countLucky()
 end
 local shopFormat = nil
 local function buyLucky()
-    if not isPaid() then return false end
     local ok = false
     pcall(function()
         local rf = RS:FindFirstChild("Remotes"); local sr = rf and rf:FindFirstChild("ItemShopRemote")
@@ -729,7 +756,7 @@ end
 task.spawn(function()
     while true do
         task.wait(1)
-        if not CFG.SERVER_HOP_ENABLED or not isPaid() then
+        if not CFG.SERVER_HOP_ENABLED then
             hopState.lastPickupAt = now(); hopState.emptySince = nil
         elseif CFG.AUTO_FARM and not hopState.hopInProgress then
             local st = getState()
@@ -771,7 +798,7 @@ local function espCol(n)
     return Color3.fromRGB(160,120,255)
 end
 local function updateESP()
-    if not CFG.ESP_ENABLED or not isPaid() then if next(espD) then clearE() end return end
+    if not CFG.ESP_ENABLED then if next(espD) then clearE() end return end
     if not hasDraw() then return end
     local root = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart"); local cam = workspace.CurrentCamera; if not root or not cam then return end
     local items = scan(root, nil); local vis = {}
@@ -820,7 +847,7 @@ function PiThub.buildUI()
 
     local header = Instance.new("Frame"); header.Size = UDim2.new(1, 0, 0, 56); header.BackgroundTransparency = 1; header.Parent = frame
     local title = Instance.new("TextLabel"); title.Text = "PiThub"; title.Size = UDim2.new(1, -46, 0, 24); title.Position = UDim2.new(0, 14, 0, 6); title.BackgroundTransparency = 1; title.TextColor3 = Color3.new(1,1,1); title.Font = Enum.Font.GothamBlack; title.TextSize = 18; title.TextXAlignment = Enum.TextXAlignment.Left; title.Parent = header
-    local sub = Instance.new("TextLabel"); sub.Text = "v57.6 · tier: " .. tier:upper(); sub.Size = UDim2.new(1, -46, 0, 14); sub.Position = UDim2.new(0, 14, 0, 30); sub.BackgroundTransparency = 1; sub.TextColor3 = (tier == "paid") and Color3.fromRGB(255,215,0) or Color3.fromRGB(150,130,200); sub.Font = Enum.Font.GothamBold; sub.TextSize = 9; sub.TextXAlignment = Enum.TextXAlignment.Left; sub.Parent = header
+    local sub = Instance.new("TextLabel"); sub.Text = "v57.7 · ALL FREE"; sub.Size = UDim2.new(1, -46, 0, 14); sub.Position = UDim2.new(0, 14, 0, 30); sub.BackgroundTransparency = 1; sub.TextColor3 = Color3.fromRGB(255,215,0); sub.Font = Enum.Font.GothamBold; sub.TextSize = 9; sub.TextXAlignment = Enum.TextXAlignment.Left; sub.Parent = header
     local close = Instance.new("TextButton"); close.Size = UDim2.new(0, 28, 0, 28); close.Position = UDim2.new(1, -34, 0, 10); close.BackgroundTransparency = 1; close.Text = "×"; close.TextColor3 = Color3.fromRGB(240,100,100); close.Font = Enum.Font.GothamBlack; close.TextSize = 20; close.Parent = header
     close.MouseButton1Click:Connect(function() frame.Visible = false; saveState() end)
 
@@ -831,71 +858,38 @@ function PiThub.buildUI()
 
     local layout = Instance.new("UIListLayout", scroll); layout.Padding = UDim.new(0, 6); layout.SortOrder = Enum.SortOrder.LayoutOrder
 
-    local function toggle(txt, desc, order, get, set, col, paidOnly)
+    local function toggle(txt, desc, order, get, set, col)
         col = col or Color3.fromRGB(140,100,240)
         local row = glass(scroll, UDim2.new(1, -8, 0, 54), UDim2.new(0, 0, 0, 0), 10); row.BackgroundTransparency = 0.45; row.LayoutOrder = order
-        local l = Instance.new("TextLabel"); l.Text = txt; l.Size = UDim2.new(1,-76,0,22); l.Position = UDim2.new(0,12,0,5); l.BackgroundTransparency = 1; l.TextColor3 = (paidOnly and not isPaid()) and Color3.fromRGB(140,120,140) or Color3.fromRGB(245,243,255); l.Font = Enum.Font.GothamBold; l.TextSize = 12; l.TextXAlignment = Enum.TextXAlignment.Left; l.Parent = row
-        local s = Instance.new("TextLabel"); s.Text = desc .. (paidOnly and (isPaid() and "" or " [PAID]") or ""); s.Size = UDim2.new(1,-76,0,14); s.Position = UDim2.new(0,12,0,26); s.BackgroundTransparency = 1; s.TextColor3 = (paidOnly and not isPaid()) and Color3.fromRGB(180,140,140) or Color3.fromRGB(150,140,180); s.Font = Enum.Font.Gotham; s.TextSize = 9; s.TextXAlignment = Enum.TextXAlignment.Left; s.Parent = row
+        local l = Instance.new("TextLabel"); l.Text = txt; l.Size = UDim2.new(1,-76,0,22); l.Position = UDim2.new(0,12,0,5); l.BackgroundTransparency = 1; l.TextColor3 = Color3.fromRGB(245,243,255); l.Font = Enum.Font.GothamBold; l.TextSize = 12; l.TextXAlignment = Enum.TextXAlignment.Left; l.Parent = row
+        local s = Instance.new("TextLabel"); s.Text = desc; s.Size = UDim2.new(1,-76,0,14); s.Position = UDim2.new(0,12,0,26); s.BackgroundTransparency = 1; s.TextColor3 = Color3.fromRGB(150,140,180); s.Font = Enum.Font.Gotham; s.TextSize = 9; s.TextXAlignment = Enum.TextXAlignment.Left; s.Parent = row
         local sw = Instance.new("Frame"); sw.Size = UDim2.new(0,44,0,24); sw.Position = UDim2.new(1,-52,0.5,-12); sw.BackgroundColor3 = Color3.fromRGB(42,38,60); sw.BorderSizePixel = 0; sw.Parent = row
         Instance.new("UICorner", sw).CornerRadius = UDim.new(1,0)
         local kn = Instance.new("Frame"); kn.Size = UDim2.new(0,18,0,18); kn.Position = UDim2.new(0,3,0.5,-9); kn.BackgroundColor3 = Color3.fromRGB(200,195,220); kn.BorderSizePixel = 0; kn.Parent = sw; Instance.new("UICorner", kn).CornerRadius = UDim.new(1,0)
         local function ref() local on = get(); sw.BackgroundColor3 = on and col or Color3.fromRGB(42,38,60); kn.Position = on and UDim2.new(1,-21,0.5,-9) or UDim2.new(0,3,0.5,-9) end
         local b = Instance.new("TextButton"); b.Size = UDim2.new(1,0,1,0); b.BackgroundTransparency = 1; b.Text = ""; b.Parent = row
         b.MouseButton1Click:Connect(function()
-            if paidOnly and not isPaid() then log("PAID ONLY:", txt); return end
             set(not get()); ref(); saveState()
         end); ref()
     end
 
-    local keyRow = glass(scroll, UDim2.new(1, -8, 0, 54), UDim2.new(0, 0, 0, 0), 10); keyRow.BackgroundTransparency = 0.35; keyRow.LayoutOrder = 0
-    local keyLbl = Instance.new("TextLabel"); keyLbl.Text = "KEY: " .. (tier:upper()); keyLbl.Size = UDim2.new(1,-110,0,22); keyLbl.Position = UDim2.new(0,12,0,5); keyLbl.BackgroundTransparency = 1; keyLbl.TextColor3 = (tier == "paid") and Color3.fromRGB(255,215,0) or Color3.fromRGB(220,200,240); keyLbl.Font = Enum.Font.GothamBold; keyLbl.TextSize = 12; keyLbl.TextXAlignment = Enum.TextXAlignment.Left; keyLbl.Parent = keyRow
-    local keySub = Instance.new("TextLabel"); keySub.Text = (tier == "paid") and "premium tier active" or "type FREE or paid key"; keySub.Size = UDim2.new(1,-110,0,14); keySub.Position = UDim2.new(0,12,0,26); keySub.BackgroundTransparency = 1; keySub.TextColor3 = Color3.fromRGB(150,140,180); keySub.Font = Enum.Font.Gotham; keySub.TextSize = 9; keySub.TextXAlignment = Enum.TextXAlignment.Left; keySub.Parent = keyRow
-    local keyBtn = Instance.new("TextButton"); keyBtn.Size = UDim2.new(0,90,0,32); keyBtn.Position = UDim2.new(1,-98,0.5,-16); keyBtn.BackgroundColor3 = Color3.fromRGB(100,60,160); keyBtn.BorderSizePixel = 0; keyBtn.Text = "ENTER KEY"; keyBtn.TextColor3 = Color3.fromRGB(255,255,255); keyBtn.Font = Enum.Font.GothamBold; keyBtn.TextSize = 10; keyBtn.Parent = keyRow
-    Instance.new("UICorner", keyBtn).CornerRadius = UDim.new(0, 6)
-
-    local keyPromptGui = Instance.new("ScreenGui"); keyPromptGui.Name = "PiThubKeyPrompt"; keyPromptGui.ResetOnSpawn = false; keyPromptGui.IgnoreGuiInset = true; keyPromptGui.DisplayOrder = 1000; keyPromptGui.Parent = pg
-
-    local function showKeyPrompt()
-        local bg = Instance.new("Frame"); bg.Size = UDim2.new(1,0,1,0); bg.BackgroundColor3 = Color3.new(0,0,0); bg.BackgroundTransparency = 0.4; bg.BorderSizePixel = 0; bg.Parent = keyPromptGui
-        local box = glass(keyPromptGui, UDim2.new(0, 280, 0, 170), UDim2.new(0.5, -140, 0.5, -85), 14); box.Parent = bg
-        local ttl = Instance.new("TextLabel"); ttl.Text = "ENTER KEY"; ttl.Size = UDim2.new(1,-20,0,28); ttl.Position = UDim2.new(0,10,0,10); ttl.BackgroundTransparency = 1; ttl.TextColor3 = Color3.new(1,1,1); ttl.Font = Enum.Font.GothamBlack; ttl.TextSize = 16; ttl.TextXAlignment = Enum.TextXAlignment.Center; ttl.Parent = box
-        local hint = Instance.new("TextLabel"); hint.Text = "FREE = free tier\npaid key = premium"; hint.Size = UDim2.new(1,-20,0,24); hint.Position = UDim2.new(0,10,0,38); hint.BackgroundTransparency = 1; hint.TextColor3 = Color3.fromRGB(160,140,200); hint.Font = Enum.Font.Gotham; hint.TextSize = 10; hint.TextXAlignment = Enum.TextXAlignment.Center; hint.Parent = box
-        local tb = Instance.new("TextBox"); tb.Size = UDim2.new(1,-24,0,36); tb.Position = UDim2.new(0,12,0,74); tb.BackgroundColor3 = Color3.fromRGB(28,24,44); tb.BorderSizePixel = 0; tb.Text = ""; tb.PlaceholderText = "FREE или ключ"; tb.TextColor3 = Color3.new(1,1,1); tb.PlaceholderColor3 = Color3.fromRGB(120,110,160); tb.Font = Enum.Font.GothamBold; tb.TextSize = 13; tb.ClearTextOnFocus = false; tb.Parent = box
-        Instance.new("UICorner", tb).CornerRadius = UDim.new(0, 8)
-        local okBtn = Instance.new("TextButton"); okBtn.Size = UDim2.new(0, 100, 0, 30); okBtn.Position = UDim2.new(0.5, -50, 1, -40); okBtn.BackgroundColor3 = Color3.fromRGB(100,180,120); okBtn.BorderSizePixel = 0; okBtn.Text = "APPLY"; okBtn.TextColor3 = Color3.new(1,1,1); okBtn.Font = Enum.Font.GothamBold; okBtn.TextSize = 12; okBtn.Parent = box
-        Instance.new("UICorner", okBtn).CornerRadius = UDim.new(0, 8)
-        okBtn.MouseButton1Click:Connect(function()
-            local k = tb.Text
-            saveKey(k); applyTierProfile(tier); currentKey = k
-            keyLbl.Text = "KEY: " .. tier:upper()
-            keySub.Text = (tier == "paid") and "premium tier active" or "type FREE or paid key"
-            keyLbl.TextColor3 = (tier == "paid") and Color3.fromRGB(255,215,0) or Color3.fromRGB(220,200,240)
-            sub.Text = "v57.6 · tier: " .. tier:upper()
-            sub.TextColor3 = (tier == "paid") and Color3.fromRGB(255,215,0) or Color3.fromRGB(150,130,200)
-            bg:Destroy()
-        end)
-        keyPromptGui.Enabled = true
-    end
-    keyBtn.MouseButton1Click:Connect(showKeyPrompt)
-
     toggle("Auto Farm", "stealth · slow · safezone", 1, function() return CFG.AUTO_FARM end, function(v) CFG.AUTO_FARM = v end)
     toggle("Auto Sell", "max limits · human pace", 2, function() return CFG.AUTO_SELL end, function(v) CFG.AUTO_SELL = v end, Color3.fromRGB(100,180,255))
-    toggle("Auto Buy Lucky", "75k · max " .. CFG.LUCKY_ARROW_MAX, 3, function() return CFG.AUTO_BUY_LUCKY end, function(v) CFG.AUTO_BUY_LUCKY = v end, Color3.fromRGB(255,200,60), true)
-    toggle("ESP", "gold=coin · purple=rare", 4, function() return CFG.ESP_ENABLED end, function(v) CFG.ESP_ENABLED = v end, Color3.fromRGB(255,180,60), true)
-    toggle("Auto Rejoin", "kick → teleport back", 5, function() return CFG.AUTO_REJOIN end, function(v) CFG.AUTO_REJOIN = v end, Color3.fromRGB(100,220,140), true)
+    toggle("Auto Buy Lucky", "75k · max " .. CFG.LUCKY_ARROW_MAX, 3, function() return CFG.AUTO_BUY_LUCKY end, function(v) CFG.AUTO_BUY_LUCKY = v end, Color3.fromRGB(255,200,60))
+    toggle("ESP", "gold=coin · purple=rare", 4, function() return CFG.ESP_ENABLED end, function(v) CFG.ESP_ENABLED = v end, Color3.fromRGB(255,180,60))
+    toggle("Auto Rejoin", "kick → teleport back", 5, function() return CFG.AUTO_REJOIN end, function(v) CFG.AUTO_REJOIN = v end, Color3.fromRGB(100,220,140))
     toggle("State Persist", "save toggles between sessions", 6, function() return CFG.STATE_PERSIST end, function(v) CFG.STATE_PERSIST = v end, Color3.fromRGB(200,160,255))
-    toggle("Server Hop", "no items 5s / no pickup 10s", 7, function() return CFG.SERVER_HOP_ENABLED end, function(v) CFG.SERVER_HOP_ENABLED = v end, Color3.fromRGB(255,160,80), true)
-    toggle("Auto Skip Menu", "skip YBA start screen", 8, function() return CFG.AUTO_SKIP_MENU end, function(v) CFG.AUTO_SKIP_MENU = v end, Color3.fromRGB(120,220,255))
+    toggle("Server Hop", "no items 5s / no pickup 10s", 7, function() return CFG.SERVER_HOP_ENABLED end, function(v) CFG.SERVER_HOP_ENABLED = v end, Color3.fromRGB(255,160,80))
+    toggle("Auto Skip Menu", "auto play · auto select", 8, function() return CFG.AUTO_SKIP_MENU end, function(v) CFG.AUTO_SKIP_MENU = v end, Color3.fromRGB(120,220,255))
     toggle("Auto Execute", "resume saved toggles on load", 9, function() return CFG.AUTO_EXECUTE end, function(v) CFG.AUTO_EXECUTE = v end, Color3.fromRGB(255,120,120))
 
-    local ft = Instance.new("TextLabel"); ft.Text = string.format("cache %d · bypass %s · tier %s", #itemCache, bypassActive and "OK" or "OFF", tier:upper()); ft.Size = UDim2.new(1,-20,0,18); ft.Position = UDim2.new(0,10,1,-24); ft.BackgroundTransparency = 1; ft.TextColor3 = (tier == "paid") and Color3.fromRGB(255,215,0) or Color3.fromRGB(140,220,160); ft.Font = Enum.Font.GothamBold; ft.TextSize = 9; ft.TextXAlignment = Enum.TextXAlignment.Left; ft.Parent = frame
+    local ft = Instance.new("TextLabel"); ft.Text = string.format("cache %d · bypass %s · ALL FREE", #itemCache, bypassActive and "OK" or "OFF"); ft.Size = UDim2.new(1,-20,0,18); ft.Position = UDim2.new(0,10,1,-24); ft.BackgroundTransparency = 1; ft.TextColor3 = Color3.fromRGB(255,215,0); ft.Font = Enum.Font.GothamBold; ft.TextSize = 9; ft.TextXAlignment = Enum.TextXAlignment.Left; ft.Parent = frame
 
     pit.InputBegan:Connect(function(i)
         if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
             frame.Visible = not frame.Visible; saveState()
         end
     end)
-    if currentKey == "" then task.delay(1, showKeyPrompt) end
     log("UI ready")
 end
 
@@ -904,7 +898,7 @@ pcall(function() LP.Idled:Connect(function() if CFG.ANTI_AFK then pcall(function
 if CFG.AUTO_RECONNECT then pcall(function() LP.OnTeleport:Connect(function(s) if s == Enum.TeleportState.Failed then pcall(function() TeleportService:Teleport(game.PlaceId, LP) end) end end) end) end
 
 loadState()
-applyTierProfile(tier)
+applyTierProfile("paid")
 
 -- ============ AUTO-SAVE GUARD ============
 local function forceSave()
@@ -926,7 +920,6 @@ pcall(function()
     end)
 end)
 
--- second-chance restore if first pass missed
 if canPersist() and isfile(STATE_FILE) then
     local ok, raw = pcall(readfile, STATE_FILE)
     if ok and raw and raw ~= "" then
@@ -945,9 +938,8 @@ if canPersist() and isfile(STATE_FILE) then
     end
 end
 
--- AUTO_EXECUTE now respects saved toggles instead of forcing them
 if CFG.AUTO_EXECUTE then
-    log("AUTO_EXECUTE: saved toggles will drive farm/sell/esp")
+    log("AUTO_EXECUTE: saved toggles drive farm/sell/esp")
 end
 
 hopState.lastPickupAt = now()
@@ -955,8 +947,8 @@ safeRun("cache", initCache); safeRun("wp", initWP)
 
 task.spawn(function() while true do task.wait(CFG.FARM_INTERVAL + jitter()); pcall(PiThub.farmTick) end end)
 task.spawn(function() while true do task.wait(CFG.SELL_INTERVAL); pcall(PiThub.sellTick) end end)
-task.spawn(function() while true do task.wait(CFG.BUY_INTERVAL); if CFG.AUTO_BUY_LUCKY and isPaid() then pcall(function() for _ = 1, 2 do if not buyLucky() then break end end end) end end end)
+task.spawn(function() while true do task.wait(CFG.BUY_INTERVAL); if CFG.AUTO_BUY_LUCKY then pcall(function() for _ = 1, 2 do if not buyLucky() then break end end end) end end end)
 task.spawn(function() while true do task.wait(0.6); pcall(updateESP) end end)
 
 safeRun("UI", PiThub.buildUI)
-log("v57.6 launched. tier:", tier, "| bypass:", bypassActive and "ACTIVE" or "INACTIVE", "| autosave: ON", "6767.")
+log("v57.7 launched. ALL FREE | bypass:", bypassActive and "ACTIVE" or "INACTIVE", "| autoskip: ON | autosave: ON | 6767.")
