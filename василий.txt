@@ -1,5 +1,5 @@
--- PiThub YBA v57.1 — STEALTH EDITION
--- low-detect farm + auto-rejoin + state persistence
+-- PiThub YBA v57.2 — STEALTH EDITION + SERVER HOP
+-- low-detect farm + auto-rejoin + state persistence + server hop
 -- baby's build. 6767.
 
 local function safeRun(n, fn)
@@ -17,9 +17,7 @@ safeRun("wait", function()
 end)
 
 local _ISPAWN = string.char(73,116,101,109,83,112,97,119,110)
-
--- ⚠️ ПОСЛЕ ЗАГРУЗКИ НА GITHUB ВСТАВЬ СЮДА RAW-ССЫЛКУ НА ЭТОТ ФАЙЛ
-local _REJOIN_URL = ""
+local _REJOIN_URL = "https://raw.githubusercontent.com/asikarypls4-hub/pithubnaxui/main/%D0%B2%D0%B0%D1%81%D0%B8%D0%BB%D0%B8%D0%B9.txt"
 
 local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
@@ -43,6 +41,10 @@ local PiThub = { CONFIG = {
     AUTO_RECONNECT      = true,
     AUTO_REJOIN         = true,
     STATE_PERSIST       = true,
+    -- v57.2: server hop
+    SERVER_HOP_ENABLED  = true,
+    HOP_TIMEOUT         = 10,   -- сек без пикапа → hop
+    HOP_EMPTY_TIMEOUT   = 5,    -- сек без предметов → hop
     MAX_TARGETS         = 6,
     TP_OFFSET           = Vector3.new(0, 4, 0),
     WAIT_BEFORE_ITEM    = 0.22,
@@ -189,6 +191,25 @@ pcall(function()
         end
     end)
 end)
+
+-- ============ SERVER HOP (v57.2) ============
+local hopState = { lastPickupAt = now(), emptySince = nil, hopInProgress = false, hopCount = 0 }
+
+local function serverHop(reason)
+    if hopState.hopInProgress then return end
+    if not CFG.AUTO_REJOIN then return end
+    hopState.hopInProgress = true
+    hopState.hopCount = hopState.hopCount + 1
+    log("SERVER HOP #" .. hopState.hopCount .. ":", reason)
+    saveState()
+    queueReload()
+    pcall(function()
+        TeleportService:Teleport(game.PlaceId, LP)
+    end)
+    task.delay(5, function()
+        hopState.hopInProgress = false
+    end)
+end
 
 local bypassFlags = { ret = false, mag = false }
 
@@ -557,7 +578,11 @@ function PiThub.farmTick()
                         picked = t.prompt and pickPrompt(t.prompt) or pickObj(t.obj)
                         if picked then break end; task.wait(hj(0.06, 0.02))
                     end
-                    if picked then done = done + 1 else addBan(key) end
+                    if picked then
+                        done = done + 1
+                        hopState.lastPickupAt = now()
+                        hopState.emptySince = nil
+                    else addBan(key) end
                     task.wait(hj(CFG.PROMPT_DELAY, 0.02))
                 end
             end
@@ -567,6 +592,39 @@ function PiThub.farmTick()
     end)
     leaveState("farming")
 end
+
+-- ============ SERVER HOP MONITOR (v57.2) ============
+task.spawn(function()
+    while true do
+        task.wait(1)
+        if not CFG.SERVER_HOP_ENABLED then
+            hopState.lastPickupAt = now()
+            hopState.emptySince = nil
+        elseif CFG.AUTO_FARM and not hopState.hopInProgress then
+            local st = getState()
+            if st ~= "selling" then
+                local char = LP.Character
+                local root = char and char:FindFirstChild("HumanoidRootPart")
+                if root then
+                    local items = scan(root, nil)
+                    if #items == 0 then
+                        hopState.emptySince = hopState.emptySince or now()
+                        if now() - hopState.emptySince > CFG.HOP_EMPTY_TIMEOUT then
+                            serverHop("no items for " .. CFG.HOP_EMPTY_TIMEOUT .. "s")
+                        end
+                    else
+                        hopState.emptySince = nil
+                        if now() - hopState.lastPickupAt > CFG.HOP_TIMEOUT then
+                            serverHop("no pickup for " .. CFG.HOP_TIMEOUT .. "s")
+                        end
+                    end
+                end
+            else
+                hopState.lastPickupAt = now()
+            end
+        end
+    end
+end)
 
 local espD = {}
 local function removeE(k) local e = espD[k] if not e then return end pcall(function() e.box:Remove() end) pcall(function() e.name:Remove() end) pcall(function() e.dist:Remove() end) espD[k] = nil end
@@ -628,9 +686,9 @@ function PiThub.buildUI()
     local pgl = Instance.new("UIStroke", pit); pgl.Color = Color3.fromRGB(160,100,255); pgl.Thickness = 6; pgl.Transparency = 0.7
     local ptxt = Instance.new("TextLabel"); ptxt.Text = "PIT"; ptxt.Size = UDim2.new(1,0,1,0); ptxt.BackgroundTransparency = 1; ptxt.TextColor3 = Color3.fromRGB(220,160,255); ptxt.Font = Enum.Font.GothamBlack; ptxt.TextSize = 18; ptxt.Parent = pit
 
-    local frame = glass(gui, UDim2.new(0, 370, 0, 540), UDim2.new(0.5, -185, 0.5, -270), 16); frame.Visible = false
+    local frame = glass(gui, UDim2.new(0, 370, 0, 610), UDim2.new(0.5, -185, 0.5, -305), 16); frame.Visible = false
     local title = Instance.new("TextLabel"); title.Text = "PiThub"; title.Size = UDim2.new(1, -40, 0, 40); title.Position = UDim2.new(0, 20, 0, 8); title.BackgroundTransparency = 1; title.TextColor3 = Color3.new(1,1,1); title.Font = Enum.Font.GothamBlack; title.TextSize = 22; title.TextXAlignment = Enum.TextXAlignment.Left; title.Parent = frame
-    local sub = Instance.new("TextLabel"); sub.Text = "YBA · v57.1 · stealth + rejoin"; sub.Size = UDim2.new(0, 280, 0, 16); sub.Position = UDim2.new(0, 20, 0, 46); sub.BackgroundTransparency = 1; sub.TextColor3 = Color3.fromRGB(150,130,200); sub.Font = Enum.Font.Gotham; sub.TextSize = 11; sub.TextXAlignment = Enum.TextXAlignment.Left; sub.Parent = frame
+    local sub = Instance.new("TextLabel"); sub.Text = "YBA · v57.2 · stealth + rejoin + hop"; sub.Size = UDim2.new(0, 320, 0, 16); sub.Position = UDim2.new(0, 20, 0, 46); sub.BackgroundTransparency = 1; sub.TextColor3 = Color3.fromRGB(150,130,200); sub.Font = Enum.Font.Gotham; sub.TextSize = 11; sub.TextXAlignment = Enum.TextXAlignment.Left; sub.Parent = frame
     local close = Instance.new("TextButton"); close.Size = UDim2.new(0, 30, 0, 30); close.Position = UDim2.new(1, -40, 0, 12); close.BackgroundTransparency = 1; close.Text = "×"; close.TextColor3 = Color3.fromRGB(240,100,100); close.Font = Enum.Font.GothamBlack; close.TextSize = 22; close.Parent = frame
     close.MouseButton1Click:Connect(function() frame.Visible = false; saveState() end)
 
@@ -652,9 +710,10 @@ function PiThub.buildUI()
     toggle("ESP", "gold=coin · purple=rare", 278, function() return CFG.ESP_ENABLED end, function(v) CFG.ESP_ENABLED = v end, Color3.fromRGB(255,180,60))
     toggle("Auto Rejoin", "kick → teleport back", 346, function() return CFG.AUTO_REJOIN end, function(v) CFG.AUTO_REJOIN = v end, Color3.fromRGB(100,220,140))
     toggle("State Persist", "save toggles between sessions", 414, function() return CFG.STATE_PERSIST end, function(v) CFG.STATE_PERSIST = v end, Color3.fromRGB(200,160,255))
-    toggle("Auto Execute", "start farm on load", 482, function() return CFG.AUTO_EXECUTE end, function(v) CFG.AUTO_EXECUTE = v end, Color3.fromRGB(255,120,120))
+    toggle("Server Hop", "no items 5s / no pickup 10s", 482, function() return CFG.SERVER_HOP_ENABLED end, function(v) CFG.SERVER_HOP_ENABLED = v end, Color3.fromRGB(255,160,80))
+    toggle("Auto Execute", "start farm on load", 550, function() return CFG.AUTO_EXECUTE end, function(v) CFG.AUTO_EXECUTE = v end, Color3.fromRGB(255,120,120))
 
-    local ft = Instance.new("TextLabel"); ft.Text = string.format("cache %d · wp %d · bypass %s · rejoin %s", #itemCache, #waypoints, bypassActive and "OK" or "OFF", rejoin.kickHooked and "OK" or "OFF"); ft.Size = UDim2.new(1,-24,0,20); ft.Position = UDim2.new(0,12,1,-30); ft.BackgroundTransparency = 1; ft.TextColor3 = Color3.fromRGB(140,220,160); ft.Font = Enum.Font.GothamBold; ft.TextSize = 10; ft.TextXAlignment = Enum.TextXAlignment.Left; ft.Parent = frame
+    local ft = Instance.new("TextLabel"); ft.Text = string.format("cache %d · wp %d · bypass %s · rejoin %s · hop %d", #itemCache, #waypoints, bypassActive and "OK" or "OFF", rejoin.kickHooked and "OK" or "OFF", hopState.hopCount); ft.Size = UDim2.new(1,-24,0,20); ft.Position = UDim2.new(0,12,1,-30); ft.BackgroundTransparency = 1; ft.TextColor3 = Color3.fromRGB(140,220,160); ft.Font = Enum.Font.GothamBold; ft.TextSize = 10; ft.TextXAlignment = Enum.TextXAlignment.Left; ft.Parent = frame
 
     pit.InputBegan:Connect(function(i) if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then frame.Visible = not frame.Visible; saveState() end end)
     log("UI ready")
@@ -672,6 +731,8 @@ if CFG.AUTO_EXECUTE then
     log("AUTO_EXECUTE: farm/sell/buy ON")
 end
 
+hopState.lastPickupAt = now()
+
 safeRun("cache", initCache)
 safeRun("wp", initWP)
 
@@ -681,5 +742,6 @@ task.spawn(function() while true do task.wait(CFG.BUY_INTERVAL); if CFG.AUTO_BUY
 task.spawn(function() while true do task.wait(0.6); pcall(updateESP) end end)
 
 safeRun("UI", PiThub.buildUI)
-log("v57.1 STEALTH launched. bypass:", bypassActive and "ACTIVE" or "INACTIVE",
-    "| rejoin:", rejoin.kickHooked and "OK" or "SKIP", "6767.")
+log("v57.2 launched. bypass:", bypassActive and "ACTIVE" or "INACTIVE",
+    "| rejoin:", rejoin.kickHooked and "OK" or "SKIP",
+    "| hop:", CFG.SERVER_HOP_ENABLED and "ON" or "OFF", "6767.")
