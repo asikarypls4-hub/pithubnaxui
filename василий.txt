@@ -1,4 +1,4 @@
--- PiThub YBA v57.16 — RAIL HUB FARM + SECTIONS UI + STATS + FIXED KICK
+-- PiThub YBA v57.18 — RAIL FARM + SOFT BYPASS + SAFEZONE DECOY
 -- baby's build. 6767.
 
 local function safeRun(n, fn)
@@ -18,22 +18,15 @@ end)
 local _ISPAWN = string.char(73,116,101,109,83,112,97,119,110)
 local _REJOIN_URL = "https://raw.githubusercontent.com/asikarypls4-hub/pithubnaxui/main/%D0%B2%D0%B0%D1%81%D0%B8%D0%BB%D0%B8%D0%B9.txt"
 
--- ============================================================
--- KEY (ALL FREE)
--- ============================================================
 local KEY_FILE = "pithub_key.txt"
 local tier = "paid"
-_G.PITHUB_KEY_CACHE = _G.PITHUB_KEY_CACHE or ""
 local function loadKey()
     local ok, saved = pcall(function() if isfile and isfile(KEY_FILE) then return readfile(KEY_FILE) end end)
-    if ok and saved and saved ~= "" then tier = "paid"; _G.PITHUB_KEY_CACHE = saved; return saved end
-    if _G.PITHUB_KEY_CACHE ~= "" then tier = "paid"; return _G.PITHUB_KEY_CACHE end
+    if ok and saved and saved ~= "" then return saved end
     return ""
 end
-local currentKey = loadKey()
-tier = "paid"
+loadKey()
 
--- ============================================================
 local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
 local RS = game:GetService("ReplicatedStorage")
@@ -46,18 +39,16 @@ local Stats = game:GetService("Stats")
 local LP = Players.LocalPlayer
 
 local PiThub = { CONFIG = {
-    -- Farm (Rail Hub style)
-    TELEPORT_DELAY       = 0.5,
+    TELEPORT_DELAY       = 0.8,
     PATROL_SCAN_RADIUS   = 180,
-    FARM_INTERVAL        = 0.35,
-    SELL_INTERVAL        = 0.5,
-    BUY_INTERVAL         = 1.0,
-    WAIT_BEFORE_ITEM     = 0.15,
-    PICKUP_RETRIES       = 3,
-    TARGET_RETRY_DELAY   = 3,
-    MAX_TARGETS          = 6,
+    FARM_INTERVAL        = 0.5,
+    SELL_INTERVAL        = 0.6,
+    BUY_INTERVAL         = 1.2,
+    WAIT_BEFORE_ITEM     = 0.25,
+    PICKUP_RETRIES       = 2,
+    TARGET_RETRY_DELAY   = 4,
+    MAX_TARGETS          = 4,
     TP_OFFSET            = Vector3.new(0, 4, 0),
-    -- Toggles
     AUTO_FARM            = false,
     AUTO_SELL            = false,
     AUTO_BUY_LUCKY       = false,
@@ -69,16 +60,14 @@ local PiThub = { CONFIG = {
     AUTO_REJOIN          = true,
     STATE_PERSIST        = true,
     SERVER_HOP_ENABLED   = true,
-    -- Hops/rejoin
     HOP_TIMEOUT          = 20,
     HOP_EMPTY_TIMEOUT    = 20,
     HOP_REGION           = "Germany",
     HOP_USE_PING_SORT    = true,
     KICK_DELAY           = 20,
-    -- SafeZone
     SAFEZONE             = Vector3.new(-212.241150, -33.486183, -283.842651),
     SAFEZONE_ENABLED     = true,
-    -- Sell
+    SAFEZONE_DELAY       = 0.15,
     SELL_DELAY           = 0.15,
     LUCKY_ARROW_PRICE    = 75000,
     LUCKY_ARROW_MAX      = 10,
@@ -110,10 +99,7 @@ PiThub.ITEM_MAX_LIMITS = {
     ["Lucky Arrow"]=10, ["Lucky Stone Mask"]=999, ["Redeemed Mysterious Arrow"]=30,
 }
 local CFG = PiThub.CONFIG
-local KICK_DELAY = CFG.KICK_DELAY
-local TELEPORT_DELAY = CFG.TELEPORT_DELAY
 
--- ============================================================
 local logHistory = {}
 local function log(...)
     local n = select('#', ...)
@@ -125,9 +111,12 @@ local function log(...)
     table.insert(logHistory, m)
     if #logHistory > 25 then table.remove(logHistory, 1) end
 end
-local function jitter() return 0.02 + math.random() * 0.05 end
+local function jitter() return 0.02 + math.random() * 0.06 end
 local function now() local ok, t = pcall(tick); return ok and t or os.clock() end
 local function hj(mean, spread) return mean + (math.random() + math.random() + math.random() - 1.5) * spread end
+local function humanDelay(base)
+    return (base or 0.5) + math.random() * 0.4
+end
 
 local function parseM(v)
     if type(v) == "number" then return v end
@@ -160,7 +149,6 @@ local function getMoney()
     return 0
 end
 
--- ============ STATE PERSIST ============
 local STATE_FILE = "pithub_v57_state.json"
 local function canPersist() return (writefile ~= nil) and (readfile ~= nil) and (isfile ~= nil) end
 local function saveState()
@@ -187,8 +175,6 @@ local function loadState()
     return loaded
 end
 
--- ============ AUTO REJOIN (single kick hook — fixed) ============
-local rejoin = { kickHooked = false }
 local kickCount = 0
 local function queueReload()
     if not _REJOIN_URL or _REJOIN_URL == "" then return false end
@@ -207,19 +193,15 @@ pcall(function()
         log("KICK #" .. kickCount .. ":", tostring(msg))
         saveState(); queueReload()
         if CFG.AUTO_REJOIN then
-            task.delay(KICK_DELAY, function()
-                log("KICK: teleporting after", KICK_DELAY .. "s")
+            task.delay(CFG.KICK_DELAY, function()
                 pcall(function() TeleportService:Teleport(game.PlaceId, LP) end)
             end)
         end
-        -- kick blocked (no oldKick call)
     end
-    rejoin.kickHooked = true
-    log("KICK hook OK (" .. KICK_DELAY .. "s delay)")
+    log("KICK hook OK (" .. CFG.KICK_DELAY .. "s delay)")
 end)
 
--- ============ AUTO PLAY ============
-local autoPlayState = { done = false, attempts = 0 }
+local autoPlayState = { done = false }
 local function findPressedPlayRemote()
     local remotes = RS:FindFirstChild("Remotes")
     if remotes then
@@ -238,7 +220,6 @@ local function skipStartMenu()
         VirtualInputManager:SendMouseButtonEvent(132, 265, 0, true, game, 1)
         task.wait(0.3)
         VirtualInputManager:SendMouseButtonEvent(132, 265, 0, false, game, 1)
-        pcall(function() VirtualInputManager:SendTouchTapEvent(132, 265) end)
     end)
     pcall(function()
         local remote = findPressedPlayRemote()
@@ -266,7 +247,6 @@ task.spawn(function()
     end
 end)
 
--- ============ SERVER HOP ============
 local hopState = { lastPickupAt = now(), emptySince = nil, hopInProgress = false, hopCount = 0 }
 local function fetchServerList()
     local url = string.format("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100&excludeFullGames=false", game.PlaceId)
@@ -311,17 +291,16 @@ local function serverHop(reason)
     saveState(); queueReload()
     local target = pickGermanServer()
     if target and target.id then
-        log("HOP target:", target.id, "ping:", target.ping, "playing:", target.playing)
+        log("HOP target:", target.id, "ping:", target.ping)
         pcall(function() TeleportService:TeleportToPlaceInstance(game.PlaceId, target.id, LP) end)
     else
-        log("HOP: no German server, fallback")
         pcall(function() TeleportService:Teleport(game.PlaceId, LP) end)
     end
     task.delay(20, function() hopState.hopInProgress = false end)
 end
 
--- ============ BYPASS STACK ============
-local bypassFlags = { returner=false, magnitude=false, functions=false, namecall_redirect=false, connections=false, decoy=false, blackhole=false, purge=false }
+-- ============ SOFT BYPASS (только базовые хуки, без агрессивных) ============
+local bypassFlags = { returner=false, magnitude=false, functions=false }
 
 pcall(function()
     if not (hookmetamethod and newcclosure and checkcaller) then return end
@@ -335,7 +314,7 @@ pcall(function()
         return old(self, ...)
     end))
     bypassFlags.returner = true
-    log("BYPASS: Returner Hook OK")
+    log("BYPASS: Returner OK")
 end)
 
 pcall(function()
@@ -377,101 +356,12 @@ pcall(function()
     log("BYPASS: FunctionLibrary OK")
 end)
 
-pcall(function()
-    if not (hookmetamethod and newcclosure and getnamecallmethod and setnamecallmethod) then return end
-    local old
-    old = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
-        if getnamecallmethod() == "Kick" then
-            setnamecallmethod("GetFullName")
-            return old(self, ...)
-        end
-        return old(self, ...)
-    end))
-    bypassFlags.namecall_redirect = true
-    log("BYPASS: Namecall Redirect OK")
-end)
-
-pcall(function()
-    if not getconnections then return end
-    local sigs = {}
-    pcall(function()
-        table.insert(sigs, RunService.Heartbeat)
-        table.insert(sigs, RunService.Stepped)
-        table.insert(sigs, RunService.RenderStepped)
-    end)
-    local disabled = 0
-    for _, sig in ipairs(sigs) do
-        local ok, conns = pcall(getconnections, sig)
-        if ok and conns then
-            for _, c in ipairs(conns) do
-                pcall(function() if c.Function then c:Disable(); disabled = disabled + 1 end end)
-            end
-        end
-    end
-    if disabled > 0 then
-        bypassFlags.connections = true
-        log("BYPASS: Disabled", disabled, "connections")
-    end
-end)
-
-pcall(function()
-    if not hookmetamethod or not newcclosure then return end
-    local BLOCK = {"anticheat","report","flag","detect","ban","exploit","cheat"}
-    local old
-    old = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
-        local m = getnamecallmethod()
-        if (m == "FireServer" or m == "InvokeServer") and not checkcaller() and typeof(self) == "Instance" then
-            local name = self.Name:lower()
-            for _, kw in ipairs(BLOCK) do if name:find(kw, 1, true) then return end end
-        end
-        return old(self, ...)
-    end))
-    bypassFlags.blackhole = true
-    log("BYPASS: Remote Blackhole OK")
-end)
-
-pcall(function()
-    local PURGE = {"anticheat","anti-cheat","detector","guard","report","flag","bbac","sentinel"}
-    local function purge(c)
-        if not c then return end
-        for _, obj in ipairs(c:GetDescendants()) do
-            if (obj:IsA("LocalScript") or obj:IsA("ModuleScript")) and obj.Parent then
-                local name = obj.Name:lower()
-                for _, kw in ipairs(PURGE) do
-                    if name:find(kw, 1, true) then
-                        pcall(function() obj.Disabled = true end)
-                        pcall(function() obj:Destroy() end)
-                        break
-                    end
-                end
-            end
-        end
-    end
-    purge(LP:FindFirstChild("PlayerGui")); purge(LP)
-    if LP.Character then purge(LP.Character) end
-    LP.CharacterAdded:Connect(function(char) task.wait(0.5); purge(char) end)
-    bypassFlags.purge = true
-    log("BYPASS: Script Purge OK")
-end)
-
-pcall(function()
-    local decoy = Instance.new("Part")
-    decoy.Name = "PiThub_Decoy"; decoy.Size = Vector3.new(2,2,1)
-    decoy.Transparency = 1; decoy.CanCollide = false; decoy.Anchored = true
-    decoy.Parent = workspace; decoy.CFrame = CFrame.new(CFG.SAFEZONE)
-    bypassFlags.decoy = true
-    log("BYPASS: Decoy OK")
-end)
-
-local bypassActive = bypassFlags.returner or bypassFlags.magnitude or bypassFlags.functions or bypassFlags.namecall_redirect or bypassFlags.connections or bypassFlags.decoy or bypassFlags.blackhole
+local bypassActive = bypassFlags.returner or bypassFlags.magnitude or bypassFlags.functions
 log("BYPASS:", bypassActive and "ACTIVE" or "INACTIVE",
     "ret:", bypassFlags.returner and "OK" or "-",
     "mag:", bypassFlags.magnitude and "OK" or "-",
-    "fl:", bypassFlags.functions and "OK" or "-",
-    "redir:", bypassFlags.namecall_redirect and "OK" or "-",
-    "conn:", bypassFlags.connections and "OK" or "-")
+    "fl:", bypassFlags.functions and "OK" or "-")
 
--- ============ STATE ============
 _G.PiHubState = "idle"; _G.PiHubStateTime = 0
 local function setState(s) _G.PiHubState = s; _G.PiHubStateTime = tick() end
 local function getState()
@@ -481,7 +371,6 @@ end
 local function tryEnter(s) if getState() ~= "idle" then return false end setState(s); return true end
 local function leaveState(s) if _G.PiHubState == s then setState("idle") end end
 
--- ============ CACHE ============
 local itemCache = {}; local itemContainer = nil
 local KEYWORDS = {"arrow","rokakaka","coin","diamond","ball","rib","heart","arm","pelvis","corpse","blood","bottle","mysterious","lucky","redeemed","scroll","diary","clacker","mask","ancient","candy","present","headband","glove","umbrella","hat"}
 local function isItem(n) if not n then return false end local l = n:lower() for _, k in ipairs(KEYWORDS) do if l:find(k) then return true end end return false end
@@ -536,7 +425,13 @@ local function initWP()
         if v:IsA("Model") and v.PrimaryPart then add(v.PrimaryPart.Position) end
     end end
     for _, p in ipairs(CFG.NAPOLI_WAYPOINTS) do add(p) end
-    waypoints = a; log("waypoints:", #waypoints)
+    waypoints = a
+    -- shuffle for unpredictable patrol
+    for i = #waypoints, 2, -1 do
+        local j = math.random(i)
+        waypoints[i], waypoints[j] = waypoints[j], waypoints[i]
+    end
+    log("waypoints:", #waypoints, "(shuffled)")
 end
 
 local banned = {}
@@ -564,7 +459,6 @@ local function scan(root, rad)
 end
 local function gone(p) return (not p) or (not p.Parent) or (not p.Enabled) end
 
--- ============ PICKUP ============
 local function pickPrompt(p)
     if not p or not p.Parent then return false end
     pcall(function()
@@ -601,12 +495,21 @@ local function pickObj(o)
     return false
 end
 
--- ============ INSTANT TELEPORT (Rail Hub style) ============
-local function instantTeleport(targetCFrame)
+-- ============ INSTANT TP + SAFEZONE DECOY ============
+local function instantTP(targetCFrame, skipDecoy)
     local char = LP.Character
     if not char then return false end
     local hrp = char:FindFirstChild("HumanoidRootPart")
     if not hrp then return false end
+
+    if not skipDecoy and CFG.SAFEZONE_ENABLED then
+        -- SafeZone decoy: короткое "прятание" перед телепортом к предмету
+        pcall(function()
+            hrp.CFrame = CFrame.new(CFG.SAFEZONE)
+            task.wait(CFG.SAFEZONE_DELAY + math.random() * 0.05)
+        end)
+    end
+
     hrp.CFrame = targetCFrame
     pcall(function()
         hrp.AssemblyLinearVelocity = Vector3.zero
@@ -615,7 +518,6 @@ local function instantTeleport(targetCFrame)
     return true
 end
 
--- ============ BACKPACK / SELL ============
 local function backpack()
     local bp = LP:FindFirstChild("Backpack")
     if not bp then return {} end
@@ -685,7 +587,7 @@ local function gotoMerchant()
     local p = merchantPrompt(); if not p then return false end
     local part = p.Parent; if not part or not part:IsA("BasePart") then part = part and part:FindFirstChildWhichIsA("BasePart") end
     if not part then return false end
-    instantTeleport(CFrame.new(part.Position)); task.wait(0.15); return true
+    instantTP(CFrame.new(part.Position), true); task.wait(0.15); return true
 end
 local function clickSell()
     local pg = LP:FindFirstChild("PlayerGui"); if not pg then return false end
@@ -751,7 +653,7 @@ function PiThub.sellTick()
     leaveState("selling")
 end
 
--- ============ FARM (Rail Hub style — instant TP + 0.5s delay) ============
+-- ============ FARM (Rail Hub + SafeZone + human delay) ============
 local wpIdx = 1
 function PiThub.farmTick()
     if not CFG.AUTO_FARM then return end
@@ -771,27 +673,26 @@ function PiThub.farmTick()
         cleanupBans()
         if #waypoints == 0 then return end
 
-        -- patrol: instant TP to waypoint + 0.5s delay
+        -- patrol: instant TP + human delay
         local wp = waypoints[wpIdx]; wpIdx = wpIdx % #waypoints + 1
-        instantTeleport(CFrame.new(wp + CFG.TP_OFFSET))
-        task.wait(TELEPORT_DELAY)
+        local jitterOff = Vector3.new(math.random(-3, 3), 0, math.random(-3, 3))
+        instantTP(CFrame.new(wp + CFG.TP_OFFSET + jitterOff), true)
+        task.wait(humanDelay(CFG.TELEPORT_DELAY))
 
-        -- scan items in patrol radius
         local items = scan(root, CFG.PATROL_SCAN_RADIUS)
         local picked = 0
         for i = 1, math.min(#items, CFG.MAX_TARGETS) do
             if getState() ~= "farming" then return end
             local t = items[i]; local key = t.prompt or t.obj
             if not isBanned(key) then
-                -- instant TP to item
-                instantTeleport(CFrame.new(t.pos + CFG.TP_OFFSET))
-                task.wait(CFG.WAIT_BEFORE_ITEM)
+                -- instant TP to item WITH SafeZone decoy
+                instantTP(CFrame.new(t.pos + CFG.TP_OFFSET), false)
+                task.wait(CFG.WAIT_BEFORE_ITEM + math.random() * 0.1)
 
-                -- pickup
                 local ok = false
                 for _ = 1, CFG.PICKUP_RETRIES do
                     ok = t.prompt and pickPrompt(t.prompt) or pickObj(t.obj)
-                    if ok then break end; task.wait(0.06)
+                    if ok then break end; task.wait(0.08)
                 end
                 if ok then
                     picked = picked + 1
@@ -799,8 +700,7 @@ function PiThub.farmTick()
                     hopState.emptySince = nil
                 else addBan(key) end
 
-                -- 0.5s delay between items
-                task.wait(TELEPORT_DELAY)
+                task.wait(humanDelay(CFG.TELEPORT_DELAY))
             end
         end
         if picked > 0 then log("rail farm:", picked, "picked | wp:", wpIdx, "/", #waypoints) end
@@ -808,7 +708,6 @@ function PiThub.farmTick()
     leaveState("farming")
 end
 
--- ============ HOP WATCHER ============
 task.spawn(function()
     while true do
         task.wait(1)
@@ -877,9 +776,6 @@ local function updateESP()
     end
 end
 
--- ============================================================
--- UI v57.16 — SECTIONS + STATS + CONSOLE + DRAG
--- ============================================================
 local ui = { frame = nil, statLabel = nil, footLabel = nil, consoleLines = {}, dragStart = nil, startPos = nil, dragging = false }
 
 local function glass(p, sz, pos, r, trans)
@@ -894,12 +790,10 @@ local function glass(p, sz, pos, r, trans)
 end
 
 function PiThub.buildUI()
-    log("BUILDUI: start")
     if not LP then return end
     local pg = LP:WaitForChild("PlayerGui", 10); if not pg then return end
     local gui = Instance.new("ScreenGui"); gui.Name = "PiThubYBA"; gui.ResetOnSpawn = false; gui.IgnoreGuiInset = true; gui.DisplayOrder = 999; gui.Parent = pg
 
-    -- PIT button
     local pit = Instance.new("Frame")
     pit.Size = UDim2.new(0, 52, 0, 52); pit.Position = UDim2.new(0, 14, 0.5, -26)
     pit.BackgroundColor3 = Color3.fromRGB(50,25,90); pit.BorderSizePixel = 0; pit.Parent = gui
@@ -908,16 +802,13 @@ function PiThub.buildUI()
     local ptxt = Instance.new("TextLabel"); ptxt.Text = "PIT"; ptxt.Size = UDim2.new(1,0,1,0); ptxt.BackgroundTransparency = 1
     ptxt.TextColor3 = Color3.fromRGB(220,160,255); ptxt.Font = Enum.Font.GothamBlack; ptxt.TextSize = 17; ptxt.Parent = pit
 
-    -- main frame
     local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(400, 700)
     local frameW = math.clamp(vp.X - 40, 280, 360)
     local frameH = math.clamp(vp.Y - 140, 380, 500)
     local frame = glass(gui, UDim2.new(0, frameW, 0, frameH), UDim2.new(0.5, -frameW/2, 0.5, -frameH/2), 14, 0.05)
-    frame.Visible = false
-    frame.Active = true
+    frame.Visible = false; frame.Active = true
     ui.frame = frame
 
-    -- header (draggable)
     local header = Instance.new("Frame"); header.Size = UDim2.new(1, 0, 0, 62); header.BackgroundTransparency = 1; header.Parent = frame
     header.Active = true
 
@@ -926,12 +817,11 @@ function PiThub.buildUI()
     title.BackgroundTransparency = 1; title.TextColor3 = Color3.new(1,1,1)
     title.Font = Enum.Font.GothamBlack; title.TextSize = 19; title.TextXAlignment = Enum.TextXAlignment.Left; title.Parent = header
 
-    local sub = Instance.new("TextLabel"); sub.Text = "v57.16 · ALL FREE"
+    local sub = Instance.new("TextLabel"); sub.Text = "v57.18 · SOFT BYPASS"
     sub.Size = UDim2.new(1, -60, 0, 12); sub.Position = UDim2.new(0, 16, 0, 28)
     sub.BackgroundTransparency = 1; sub.TextColor3 = Color3.fromRGB(255,215,0)
     sub.Font = Enum.Font.GothamBold; sub.TextSize = 9; sub.TextXAlignment = Enum.TextXAlignment.Left; sub.Parent = header
 
-    -- stats bar
     local statBar = Instance.new("Frame"); statBar.Size = UDim2.new(1, -16, 0, 20); statBar.Position = UDim2.new(0, 8, 0, 42)
     statBar.BackgroundTransparency = 1; statBar.Parent = header
     local statLabel = Instance.new("TextLabel"); statLabel.Text = "loading stats..."
@@ -945,7 +835,6 @@ function PiThub.buildUI()
     close.Font = Enum.Font.GothamBlack; close.TextSize = 22; close.Parent = header
     close.MouseButton1Click:Connect(function() frame.Visible = false; saveState() end)
 
-    -- scroll
     local scroll = Instance.new("ScrollingFrame")
     scroll.Size = UDim2.new(1, -16, 1, -156); scroll.Position = UDim2.new(0, 8, 0, 66)
     scroll.BackgroundTransparency = 1; scroll.BorderSizePixel = 0
@@ -954,7 +843,6 @@ function PiThub.buildUI()
     scroll.ScrollingDirection = Enum.ScrollingDirection.Y; scroll.Parent = frame
     local layout = Instance.new("UIListLayout", scroll); layout.Padding = UDim.new(0, 5); layout.SortOrder = Enum.SortOrder.LayoutOrder
 
-    -- footer
     local footBar = Instance.new("Frame"); footBar.Size = UDim2.new(1, -16, 0, 16); footBar.Position = UDim2.new(0, 8, 1, -64)
     footBar.BackgroundTransparency = 1; footBar.Parent = frame
     local footLabel = Instance.new("TextLabel"); footLabel.Text = "items 0 · cache 0"
@@ -963,7 +851,6 @@ function PiThub.buildUI()
     footLabel.TextSize = 9; footLabel.TextXAlignment = Enum.TextXAlignment.Left; footLabel.Parent = footBar
     ui.footLabel = footLabel
 
-    -- console (2 lines)
     local console = Instance.new("Frame"); console.Size = UDim2.new(1, -16, 0, 42); console.Position = UDim2.new(0, 8, 1, -46)
     console.BackgroundColor3 = Color3.fromRGB(8,6,14); console.BackgroundTransparency = 0.4; console.BorderSizePixel = 0; console.Parent = frame
     Instance.new("UICorner", console).CornerRadius = UDim.new(0, 6)
@@ -977,7 +864,6 @@ function PiThub.buildUI()
         ui.consoleLines[i] = lbl
     end
 
-    -- section helper
     local order = 0
     local function section(label)
         order = order + 1
@@ -989,7 +875,6 @@ function PiThub.buildUI()
         s.Parent = scroll
     end
 
-    -- toggle
     local function toggle(txt, desc, get, set, col)
         order = order + 1
         col = col or Color3.fromRGB(140,100,240)
@@ -1019,9 +904,8 @@ function PiThub.buildUI()
         ref()
     end
 
-    -- sections + toggles
     section("FARM")
-    toggle("Auto Farm", "rail style · 0.5s TP delay", function() return CFG.AUTO_FARM end, function(v) CFG.AUTO_FARM = v end)
+    toggle("Auto Farm", "rail + 0.8s TP + decoy", function() return CFG.AUTO_FARM end, function(v) CFG.AUTO_FARM = v end)
     toggle("Auto Sell", "max limits · human pace", function() return CFG.AUTO_SELL end, function(v) CFG.AUTO_SELL = v end, Color3.fromRGB(100,180,255))
     toggle("Auto Buy Lucky", "75k · max " .. CFG.LUCKY_ARROW_MAX, function() return CFG.AUTO_BUY_LUCKY end, function(v) CFG.AUTO_BUY_LUCKY = v end, Color3.fromRGB(255,200,60))
 
@@ -1035,12 +919,9 @@ function PiThub.buildUI()
     toggle("State Persist", "save toggles between sessions", function() return CFG.STATE_PERSIST end, function(v) CFG.STATE_PERSIST = v end, Color3.fromRGB(200,160,255))
     toggle("Auto Execute", "force farm ON at load", function() return CFG.AUTO_EXECUTE end, function(v) CFG.AUTO_EXECUTE = v end, Color3.fromRGB(255,120,120))
 
-    -- drag
     header.InputBegan:Connect(function(inp)
         if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
-            ui.dragging = true
-            ui.dragStart = inp.Position
-            ui.startPos = frame.Position
+            ui.dragging = true; ui.dragStart = inp.Position; ui.startPos = frame.Position
         end
     end)
     UIS.InputChanged:Connect(function(inp)
@@ -1055,18 +936,14 @@ function PiThub.buildUI()
         end
     end)
 
-    -- PIT toggle
     pit.InputBegan:Connect(function(i)
         if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-            frame.Visible = not frame.Visible
-            saveState()
+            frame.Visible = not frame.Visible; saveState()
         end
     end)
 
-    -- stats refresh loop (FPS, ping, money, state, items, cache)
     task.spawn(function()
-        local frameCount = 0
-        local lastCheck = tick()
+        local frameCount = 0; local lastCheck = tick()
         RunService.RenderStepped:Connect(function() frameCount = frameCount + 1 end)
         while true do
             task.wait(0.5)
@@ -1089,7 +966,6 @@ function PiThub.buildUI()
             if ui.footLabel and ui.footLabel.Parent then
                 ui.footLabel.Text = string.format("items %d · cache %d · kicks %d · bypass %s", items, cache, kickCount, bypassActive and "ON" or "OFF")
             end
-            -- console: last 2 log entries
             for i = 1, 2 do
                 local idx = #logHistory - (2 - i)
                 if ui.consoleLines[i] and ui.consoleLines[i].Parent then
@@ -1102,7 +978,6 @@ function PiThub.buildUI()
     log("UI ready")
 end
 
--- ============ START ============
 pcall(function() LP.Idled:Connect(function() if CFG.ANTI_AFK then pcall(function() VirtualUser:ClickButton2(Vector2.new()) end) end end) end)
 if CFG.AUTO_RECONNECT then
     pcall(function()
@@ -1116,14 +991,12 @@ end
 
 loadState()
 
--- force farm if AUTO_EXECUTE
 if CFG.AUTO_EXECUTE then
     CFG.AUTO_FARM = true
     CFG.AUTO_SELL = true
     log("AUTO_EXECUTE: farm/sell forced ON")
 end
 
--- auto-save guard
 local function forceSave()
     if not CFG.STATE_PERSIST or not canPersist() then return end
     local data = {}
@@ -1134,7 +1007,6 @@ end
 pcall(function() game:BindToClose(function() forceSave() end) end)
 pcall(function() LP.AncestryChanged:Connect(function(_, parent) if not parent then forceSave() end end) end)
 
--- second chance load
 if canPersist() and isfile(STATE_FILE) then
     local ok, raw = pcall(readfile, STATE_FILE)
     if ok and raw and raw ~= "" then
@@ -1160,4 +1032,4 @@ task.spawn(function() while true do task.wait(CFG.BUY_INTERVAL); if CFG.AUTO_BUY
 task.spawn(function() while true do task.wait(0.6); pcall(updateESP) end end)
 
 safeRun("UI", PiThub.buildUI)
-log("v57.16 launched. ALL FREE | bypass:", bypassActive and "ACTIVE" or "INACTIVE", "| rail farm:", TELEPORT_DELAY .. "s TP", "| kick:", KICK_DELAY .. "s | 6767.")
+log("v57.18 launched. SOFT BYPASS:", bypassActive and "ACTIVE" or "INACTIVE", "| TP delay:", CFG.TELEPORT_DELAY, "| 6767.")
