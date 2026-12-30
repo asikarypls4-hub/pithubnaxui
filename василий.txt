@@ -591,4 +591,348 @@ local function stealth(target, skipSafe, forceSafezone)
     return subtick(target)
 end
 
-local function parseM(v) if type(v) == "number" then return v end if type(v) == "string" then return tonumber((v:gsub("[^%d%.]", ""))) or
+local function parseM(v) if type(v) == "number" then return v end if type(v) == "string" then return tonumber((v:gsub("[^%d%.]", ""))) or 0 end return 0 end
+local function countLucky()
+    local c = 0
+    local bp = LP:FindFirstChild("Backpack"); if bp then for _, v in ipairs(bp:GetChildren()) do if v:IsA("Tool") and v.Name == "Lucky Arrow" then c = c + 1 end end end
+    local ch = LP.Character; if ch then for _, v in ipairs(ch:GetChildren()) do if v:IsA("Tool") and v.Name == "Lucky Arrow" then c = c + 1 end end end
+    return c
+end
+local shopFormat = nil
+local function buyLucky()
+    local ok = false
+    pcall(function()
+        local rf = RS:FindFirstChild("Remotes"); local sr = rf and rf:FindFirstChild("ItemShopRemote")
+        if sr then
+            local b = countLucky()
+            if shopFormat == "string" then sr:FireServer("PurchaseItem", "1x Lucky Arrow"); task.wait(0.15); if countLucky() > b then ok = true; return end
+            elseif shopFormat == "table" then sr:FireServer("PurchaseItem", { Item = "1x Lucky Arrow" }); task.wait(0.15); if countLucky() > b then ok = true; return end end
+            sr:FireServer("PurchaseItem", "1x Lucky Arrow")
+            for _ = 1, 8 do task.wait(0.15) if countLucky() > b then shopFormat = "string"; ok = true; return end end
+            sr:FireServer("PurchaseItem", { Item = "1x Lucky Arrow" })
+            for _ = 1, 8 do task.wait(0.15) if countLucky() > b then shopFormat = "table"; ok = true; return end end
+        end
+        local ch = LP.Character; local r = ch and ch:FindFirstChild("RemoteEvent")
+        if r then r:FireServer("PurchaseShopItem", { ItemName = "1x Lucky Arrow" }); task.wait(0.15); ok = true end
+    end)
+    return ok
+end
+
+local function backpack() local bp = LP:FindFirstChild("Backpack") if not bp then return {} end local t = {} for _, v in ipairs(bp:GetChildren()) do if v:IsA("Tool") then table.insert(t, v) end end return t end
+local function merchantRemote()
+    local ch = LP.Character; local r = ch and ch:FindFirstChild("RemoteEvent"); if r then return r end
+    local rs = RS:FindFirstChild("Remotes"); if rs then local x = rs:FindFirstChild("RemoteEvent") or rs:FindFirstChildOfClass("RemoteEvent") if x then return x end end
+    local d = RS:FindFirstChild("Dialogue"); if d then local m = d:FindFirstChild("Merchant") if m then local x = m:FindFirstChild("RemoteEvent") if x then return x end end end
+    return RS:FindFirstChild("RemoteEvent", true) or workspace:FindFirstChild("RemoteEvent", true)
+end
+local _mCache; local _mCacheT = 0
+local function merchantPrompt()
+    if _mCache and _mCache.Parent and tick() - _mCacheT < 5 then return _mCache end
+    local d = workspace:FindFirstChild("Dialogues")
+    if d then
+        local n = d:FindFirstChild("ShiftPlox, The Travelling Merchant")
+        if n then
+            local p = n:FindFirstChild("ProximityPrompt") or n:FindFirstChildWhichIsA("ProximityPrompt", true)
+            if p then _mCache = p; _mCacheT = tick(); return p end
+        end
+    end
+    for _, x in ipairs(workspace:GetDescendants()) do
+        if x:IsA("ProximityPrompt") then local pn = (x.Parent and x.Parent.Name or ""):lower() if pn:find("shiftplox") or pn:find("merchant") then _mCache = x; _mCacheT = tick(); return x end end
+    end
+end
+local function dlgOpen() local pg = LP:FindFirstChild("PlayerGui") if not pg then return false end local g = pg:FindFirstChild("DialogueGui") or pg:FindFirstChild("Dialogue") return g and g.Enabled or false end
+local function gotoMerchant()
+    local p = merchantPrompt(); if not p then return false end
+    local part = p.Parent; if not part or not part:IsA("BasePart") then part = part and part:FindFirstChildWhichIsA("BasePart") end
+    if not part then return false end
+    stealth(CFrame.new(part.Position), false, true); task.wait(0.15); return true
+end
+local function clickSell()
+    local pg = LP:FindFirstChild("PlayerGui"); if not pg then return false end
+    local g = pg:FindFirstChild("DialogueGui") or pg:FindFirstChild("Dialogue"); if not g then return false end
+    for _, b in ipairs(g:GetDescendants()) do
+        if (b:IsA("TextButton") or b:IsA("ImageButton")) and b.Visible then
+            local t = (b.Text or ""):lower()
+            if t:find("sell") or t:find("deal") or t:find("продать") or t:find("all") or t:find("всё") then
+                if firesignal then local ok = pcall(function() firesignal(b.MouseButton1Click) end) if ok then return true end end
+                if getconnections then local ok, c = pcall(getconnections, b.MouseButton1Click) if ok and c and #c > 0 then pcall(function() c[1].Function(c[1].Function) end) return true end end
+                pcall(function() b.Activated:Fire() end); return true
+            end
+        end
+    end
+    return false
+end
+local function openDlg()
+    local p = merchantPrompt(); if not p then return false end
+    pcall(function() p.HoldDuration = 0.2 p.RequiresLineOfSight = true p.MaxActivationDistance = 15 p.Enabled = true fireproximityprompt(p, 0) end)
+    task.wait(0.25); return dlgOpen()
+end
+local function sellOne(item)
+    local r = merchantRemote(); if not r then return false end
+    local hum = LP.Character and LP.Character:FindFirstChildOfClass("Humanoid"); if not hum then return false end
+    if not dlgOpen() then if not openDlg() then return false end end
+    pcall(function() hum:EquipTool(item) end); task.wait(hj(0.08, 0.02))
+    if clickSell() then task.wait(hj(0.06, 0.02)) end
+    pcall(function() r:FireServer("EndDialogue", { Option = "Option2", Dialogue = "Dialogue5", NPC = "Merchant" }) end); task.wait(hj(0.06, 0.02))
+    pcall(function() r:FireServer("EndDialogue", { Option = "Option1", Dialogue = "Dialogue5", NPC = "Merchant" }) end); task.wait(hj(0.06, 0.02))
+    return true
+end
+function PiThub.sellTick()
+    if not CFG.AUTO_SELL then return end
+    if not tryEnter("selling") then return end
+    pcall(function()
+        local items = backpack(); local byType = {}
+        for _, it in ipairs(items) do
+            if CFG.SELL_ITEMS[it.Name] and not CFG.KEEP_ITEMS[it.Name] then
+                byType[it.Name] = byType[it.Name] or {}; table.insert(byType[it.Name], it)
+            end
+        end
+        local toSell = {}
+        for nm, lst in pairs(byType) do
+            local mx = PiThub.ITEM_MAX_LIMITS[nm]
+            if mx and #lst >= mx then
+                for _, it in ipairs(lst) do table.insert(toSell, it) end
+                log("type full:", nm, #lst .. "/" .. mx)
+            end
+        end
+        if #toSell == 0 then return end
+        if not gotoMerchant() then return end
+        task.wait(hj(0.12, 0.04))
+        local sold = 0
+        for _, it in ipairs(toSell) do
+            if getState() ~= "selling" then break end
+            if sellOne(it) then sold = sold + 1 end
+            task.wait(hj(CFG.SELL_DELAY, 0.03))
+        end
+        if sold > 0 then log("sold:", sold, "/", #toSell) end
+        task.wait(hj(0.12, 0.04))
+    end)
+    leaveState("selling")
+end
+
+local wpIdx = 1
+function PiThub.farmTick()
+    if not CFG.AUTO_FARM then return end
+    if CFG.AUTO_SELL then
+        local byType = {}
+        for _, it in ipairs(backpack()) do
+            if CFG.SELL_ITEMS[it.Name] and not CFG.KEEP_ITEMS[it.Name] then byType[it.Name] = (byType[it.Name] or 0) + 1 end
+        end
+        for nm, c in pairs(byType) do
+            local mx = PiThub.ITEM_MAX_LIMITS[nm]
+            if mx and c >= mx then if getState() == "farming" then leaveState("farming") end return end
+        end
+    end
+    if not tryEnter("farming") then return end
+    pcall(function()
+        local char = LP.Character; local root = char and char:FindFirstChild("HumanoidRootPart"); if not root then return end
+        cleanupBans()
+        if #waypoints > 0 then
+            local wp = waypoints[wpIdx]; wpIdx = wpIdx % #waypoints + 1
+            if not stealth(CFrame.new(wp + CFG.TP_OFFSET), false, true) then return end
+            task.wait(hj(0.15, 0.04))
+            local items = scan(root, CFG.WAYPOINT_SCAN_RADIUS); local done = 0
+            for i = 1, math.min(#items, CFG.MAX_TARGETS) do
+                if getState() ~= "farming" then return end
+                local t = items[i]; local key = t.prompt or t.obj
+                if not isBanned(key) then
+                    task.wait(hj(CFG.WAIT_BEFORE_ITEM, 0.04))
+                    if getState() ~= "farming" then return end
+                    stealth(CFrame.new(t.pos + CFG.TP_OFFSET), false, true)
+                    task.wait(hj(0.08, 0.02))
+                    local picked = false
+                    for _ = 1, CFG.PICKUP_RETRIES do
+                        picked = t.prompt and pickPrompt(t.prompt) or pickObj(t.obj)
+                        if picked then break end; task.wait(hj(0.06, 0.02))
+                    end
+                    if picked then done = done + 1; hopState.lastPickupAt = now(); hopState.emptySince = nil
+                    else addBan(key) end
+                    task.wait(hj(CFG.PROMPT_DELAY, 0.02))
+                end
+            end
+            if done > 0 then log("stealth farm:", done, "picked | wp:", wpIdx, "/", #waypoints) end
+        end
+        if math.random() < CFG.RANDOM_PAUSE_CHANCE then task.wait(hj(0.6, 0.25)) end
+    end)
+    leaveState("farming")
+end
+
+task.spawn(function()
+    while true do
+        task.wait(1)
+        if not CFG.SERVER_HOP_ENABLED then
+            hopState.lastPickupAt = now(); hopState.emptySince = nil
+        elseif CFG.AUTO_FARM and not hopState.hopInProgress then
+            local st = getState()
+            if st ~= "selling" then
+                local char = LP.Character; local root = char and char:FindFirstChild("HumanoidRootPart")
+                if root then
+                    local items = scan(root, nil)
+                    if #items == 0 then
+                        hopState.emptySince = hopState.emptySince or now()
+                        if now() - hopState.emptySince > CFG.HOP_EMPTY_TIMEOUT then serverHop("no items") end
+                    else
+                        hopState.emptySince = nil
+                        if now() - hopState.lastPickupAt > CFG.HOP_TIMEOUT then serverHop("no pickup") end
+                    end
+                end
+            else hopState.lastPickupAt = now() end
+        end
+    end
+end)
+
+local espD = {}
+local function removeE(k) local e = espD[k] if not e then return end pcall(function() e.box:Remove() end) pcall(function() e.name:Remove() end) pcall(function() e.dist:Remove() end) espD[k] = nil end
+local function clearE() for k in pairs(espD) do removeE(k) end end
+local function hasDraw() local ok, h = pcall(function() return type(Drawing) ~= "nil" end) return ok and h end
+local function newE()
+    local e = {}
+    e.box = Drawing.new("Square"); e.box.Thickness = 2; e.box.Filled = false; e.box.Visible = false
+    e.name = Drawing.new("Text"); e.name.Size = 14; e.name.Center = true; e.name.Outline = true; e.name.OutlineColor = Color3.new(0,0,0); e.name.OutlineSize = 2; e.name.Visible = false
+    e.dist = Drawing.new("Text"); e.dist.Size = 11; e.dist.Center = true; e.dist.Outline = true; e.dist.OutlineColor = Color3.new(0,0,0); e.dist.OutlineSize = 2; e.dist.Color = Color3.fromRGB(210,210,220); e.dist.Visible = false
+    return e
+end
+local function espCol(n)
+    local l = (n or ""):lower()
+    if l:find("lucky") then return Color3.fromRGB(255,215,0) end
+    if l:find("coin") then return Color3.fromRGB(255,180,60) end
+    if l:find("rokakaka") then return Color3.fromRGB(130,230,130) end
+    if l:find("arrow") then return Color3.fromRGB(200,170,255) end
+    return Color3.fromRGB(160,120,255)
+end
+local function updateESP()
+    if not CFG.ESP_ENABLED then if next(espD) then clearE() end return end
+    if not hasDraw() then return end
+    local root = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart"); local cam = workspace.CurrentCamera; if not root or not cam then return end
+    local items = scan(root, nil); local vis = {}
+    for _, it in ipairs(items) do vis[it.prompt or it.obj] = it end
+    for k in pairs(espD) do if not vis[k] then removeE(k) end end
+    local vp = cam.ViewportSize
+    for k, it in pairs(vis) do
+        local sc, on = cam:WorldToViewportPoint(it.pos)
+        local e = espD[k]
+        if not on or sc.X < -100 or sc.Y < -100 or sc.X > vp.X + 100 or sc.Y > vp.Y + 100 then
+            if e then e.box.Visible = false; e.name.Visible = false; e.dist.Visible = false end
+        else
+            if not e then e = newE(); espD[k] = e end
+            local d = (it.pos - root.Position).Magnitude
+            local sz = math.clamp(5000 / math.max(d, 10), 16, 80); local c = espCol(it.cleanName or it.name)
+            e.box.Size = Vector2.new(sz, sz); e.box.Position = Vector2.new(sc.X - sz/2, sc.Y - sz/2); e.box.Color = c; e.box.Visible = true
+            e.name.Text = it.cleanName or it.name; e.name.Position = Vector2.new(sc.X, sc.Y - sz/2 - 18); e.name.Color = c; e.name.Visible = true
+            e.dist.Text = string.format("[%dm]", math.floor(d)); e.dist.Position = Vector2.new(sc.X, sc.Y + sz/4); e.dist.Visible = true
+        end
+    end
+end
+
+local function glass(p, sz, pos, r)
+    local f = Instance.new("Frame"); f.Size = sz; f.Position = pos; f.BackgroundColor3 = Color3.fromRGB(16,14,24); f.BackgroundTransparency = 0.2; f.BorderSizePixel = 0; f.Parent = p
+    Instance.new("UICorner", f).CornerRadius = UDim.new(0, r or 12)
+    local g = Instance.new("UIGradient", f); g.Color = ColorSequence.new({ ColorSequenceKeypoint.new(0, Color3.fromRGB(36,30,56)), ColorSequenceKeypoint.new(1, Color3.fromRGB(8,6,14)) }); g.Rotation = 90
+    local s = Instance.new("UIStroke", f); s.Color = Color3.fromRGB(120,90,210); s.Thickness = 1; s.Transparency = 0.35
+    return f
+end
+
+function PiThub.buildUI()
+    log("BUILDUI: start")
+    if not LP then log("BUILDUI: no LP"); return end
+    local pg = LP:WaitForChild("PlayerGui", 10)
+    if not pg then log("BUILDUI: no PlayerGui"); return end
+    log("BUILDUI: got PlayerGui")
+    local gui = Instance.new("ScreenGui"); gui.Name = "PiThubYBA"; gui.ResetOnSpawn = false; gui.IgnoreGuiInset = true; gui.DisplayOrder = 999; gui.Parent = pg
+    log("BUILDUI: ScreenGui parented")
+
+    local pit = Instance.new("Frame"); pit.Size = UDim2.new(0, 48, 0, 48); pit.Position = UDim2.new(0, 14, 0.5, -24); pit.BackgroundColor3 = Color3.fromRGB(50,25,90); pit.BorderSizePixel = 0; pit.Parent = gui
+    Instance.new("UICorner", pit).CornerRadius = UDim.new(0, 8)
+    local pgl = Instance.new("UIStroke", pit); pgl.Color = Color3.fromRGB(160,100,255); pgl.Thickness = 5; pgl.Transparency = 0.7
+    local ptxt = Instance.new("TextLabel"); ptxt.Text = "PIT"; ptxt.Size = UDim2.new(1,0,1,0); ptxt.BackgroundTransparency = 1; ptxt.TextColor3 = Color3.fromRGB(220,160,255); ptxt.Font = Enum.Font.GothamBlack; ptxt.TextSize = 16; ptxt.Parent = pit
+
+    local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(400, 700)
+    local frameW = math.clamp(vp.X - 40, 260, 340)
+    local frameH = math.clamp(vp.Y - 140, 320, 460)
+    local frame = glass(gui, UDim2.new(0, frameW, 0, frameH), UDim2.new(0.5, -frameW/2, 0.5, -frameH/2), 14); frame.Visible = false
+
+    local header = Instance.new("Frame"); header.Size = UDim2.new(1, 0, 0, 56); header.BackgroundTransparency = 1; header.Parent = frame
+    local title = Instance.new("TextLabel"); title.Text = "PiThub"; title.Size = UDim2.new(1, -46, 0, 24); title.Position = UDim2.new(0, 14, 0, 6); title.BackgroundTransparency = 1; title.TextColor3 = Color3.new(1,1,1); title.Font = Enum.Font.GothamBlack; title.TextSize = 18; title.TextXAlignment = Enum.TextXAlignment.Left; title.Parent = header
+    local sub = Instance.new("TextLabel"); sub.Text = "v57.14 · ALL FREE"; sub.Size = UDim2.new(1, -46, 0, 14); sub.Position = UDim2.new(0, 14, 0, 30); sub.BackgroundTransparency = 1; sub.TextColor3 = Color3.fromRGB(255,215,0); sub.Font = Enum.Font.GothamBold; sub.TextSize = 9; sub.TextXAlignment = Enum.TextXAlignment.Left; sub.Parent = header
+    local close = Instance.new("TextButton"); close.Size = UDim2.new(0, 28, 0, 28); close.Position = UDim2.new(1, -34, 0, 10); close.BackgroundTransparency = 1; close.Text = "×"; close.TextColor3 = Color3.fromRGB(240,100,100); close.Font = Enum.Font.GothamBlack; close.TextSize = 20; close.Parent = header
+    close.MouseButton1Click:Connect(function() frame.Visible = false; saveState() end)
+
+    local scroll = Instance.new("ScrollingFrame")
+    scroll.Size = UDim2.new(1, -16, 1, -88); scroll.Position = UDim2.new(0, 8, 0, 56)
+    scroll.BackgroundTransparency = 1; scroll.BorderSizePixel = 0; scroll.ScrollBarThickness = 4; scroll.ScrollBarImageColor3 = Color3.fromRGB(150,110,255)
+    scroll.CanvasSize = UDim2.new(0, 0, 0, 0); scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y; scroll.ScrollingDirection = Enum.ScrollingDirection.Y; scroll.Parent = frame
+    local layout = Instance.new("UIListLayout", scroll); layout.Padding = UDim.new(0, 6); layout.SortOrder = Enum.SortOrder.LayoutOrder
+
+    local function toggle(txt, desc, order, get, set, col)
+        col = col or Color3.fromRGB(140,100,240)
+        local row = glass(scroll, UDim2.new(1, -8, 0, 54), UDim2.new(0, 0, 0, 0), 10); row.BackgroundTransparency = 0.45; row.LayoutOrder = order
+        local l = Instance.new("TextLabel"); l.Text = txt; l.Size = UDim2.new(1,-76,0,22); l.Position = UDim2.new(0,12,0,5); l.BackgroundTransparency = 1; l.TextColor3 = Color3.fromRGB(245,243,255); l.Font = Enum.Font.GothamBold; l.TextSize = 12; l.TextXAlignment = Enum.TextXAlignment.Left; l.Parent = row
+        local s = Instance.new("TextLabel"); s.Text = desc; s.Size = UDim2.new(1,-76,0,14); s.Position = UDim2.new(0,12,0,26); s.BackgroundTransparency = 1; s.TextColor3 = Color3.fromRGB(150,140,180); s.Font = Enum.Font.Gotham; s.TextSize = 9; s.TextXAlignment = Enum.TextXAlignment.Left; s.Parent = row
+        local sw = Instance.new("Frame"); sw.Size = UDim2.new(0,44,0,24); sw.Position = UDim2.new(1,-52,0.5,-12); sw.BackgroundColor3 = Color3.fromRGB(42,38,60); sw.BorderSizePixel = 0; sw.Parent = row
+        Instance.new("UICorner", sw).CornerRadius = UDim.new(1,0)
+        local kn = Instance.new("Frame"); kn.Size = UDim2.new(0,18,0,18); kn.Position = UDim2.new(0,3,0.5,-9); kn.BackgroundColor3 = Color3.fromRGB(200,195,220); kn.BorderSizePixel = 0; kn.Parent = sw; Instance.new("UICorner", kn).CornerRadius = UDim.new(1,0)
+        local function ref() local on = get(); sw.BackgroundColor3 = on and col or Color3.fromRGB(42,38,60); kn.Position = on and UDim2.new(1,-21,0.5,-9) or UDim2.new(0,3,0.5,-9) end
+        local b = Instance.new("TextButton"); b.Size = UDim2.new(1,0,1,0); b.BackgroundTransparency = 1; b.Text = ""; b.Parent = row
+        b.MouseButton1Click:Connect(function() set(not get()); ref(); saveState() end); ref()
+    end
+
+    toggle("Auto Farm", "stealth · slow · safezone", 1, function() return CFG.AUTO_FARM end, function(v) CFG.AUTO_FARM = v end)
+    toggle("Auto Sell", "max limits · human pace", 2, function() return CFG.AUTO_SELL end, function(v) CFG.AUTO_SELL = v end, Color3.fromRGB(100,180,255))
+    toggle("Auto Buy Lucky", "75k · max " .. CFG.LUCKY_ARROW_MAX, 3, function() return CFG.AUTO_BUY_LUCKY end, function(v) CFG.AUTO_BUY_LUCKY = v end, Color3.fromRGB(255,200,60))
+    toggle("ESP", "gold=coin · purple=rare", 4, function() return CFG.ESP_ENABLED end, function(v) CFG.ESP_ENABLED = v end, Color3.fromRGB(255,180,60))
+    toggle("Auto Rejoin", "kick → 20s delay → teleport", 5, function() return CFG.AUTO_REJOIN end, function(v) CFG.AUTO_REJOIN = v end, Color3.fromRGB(100,220,140))
+    toggle("State Persist", "save toggles between sessions", 6, function() return CFG.STATE_PERSIST end, function(v) CFG.STATE_PERSIST = v end, Color3.fromRGB(200,160,255))
+    toggle("Server Hop", "empty 20s / Germany low ping", 7, function() return CFG.SERVER_HOP_ENABLED end, function(v) CFG.SERVER_HOP_ENABLED = v end, Color3.fromRGB(255,160,80))
+    toggle("Auto Skip Menu", "VIM (132,265) + PressedPlay", 8, function() return CFG.AUTO_SKIP_MENU end, function(v) CFG.AUTO_SKIP_MENU = v end, Color3.fromRGB(120,220,255))
+    toggle("Auto Execute", "resume saved toggles on load", 9, function() return CFG.AUTO_EXECUTE end, function(v) CFG.AUTO_EXECUTE = v end, Color3.fromRGB(255,120,120))
+
+    local ft = Instance.new("TextLabel"); ft.Text = string.format("cache %d · bypass %s · ALL FREE · kick %ds · hop %ds · %s", #itemCache, bypassActive and "OK" or "OFF", KICK_DELAY, CFG.HOP_EMPTY_TIMEOUT, CFG.HOP_REGION); ft.Size = UDim2.new(1,-20,0,18); ft.Position = UDim2.new(0,10,1,-24); ft.BackgroundTransparency = 1; ft.TextColor3 = Color3.fromRGB(255,215,0); ft.Font = Enum.Font.GothamBold; ft.TextSize = 9; ft.TextXAlignment = Enum.TextXAlignment.Left; ft.Parent = frame
+
+    pit.InputBegan:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+            frame.Visible = not frame.Visible; saveState()
+        end
+    end)
+    log("UI ready — PIT button at left, click it")
+end
+
+pcall(function() LP.Idled:Connect(function() if CFG.ANTI_AFK then pcall(function() VirtualUser:ClickButton2(Vector2.new()) end) end end) end)
+if CFG.AUTO_RECONNECT then pcall(function() LP.OnTeleport:Connect(function(s) if s == Enum.TeleportState.Failed then pcall(function() TeleportService:Teleport(game.PlaceId, LP) end) end end) end) end
+
+loadState()
+applyTierProfile("paid")
+
+local function forceSave()
+    if not CFG.STATE_PERSIST or not canPersist() then return end
+    local data = {}
+    for k, v in pairs(CFG) do if type(v) == "boolean" then data[k] = v end end
+    data._savedAt = os.time()
+    pcall(function() writefile(STATE_FILE, HttpService:JSONEncode(data)) end)
+end
+pcall(function() game:BindToClose(function() forceSave() end) end)
+pcall(function() LP.AncestryChanged:Connect(function(_, parent) if not parent then forceSave() end end) end)
+
+if canPersist() and isfile(STATE_FILE) then
+    local ok, raw = pcall(readfile, STATE_FILE)
+    if ok and raw and raw ~= "" then
+        pcall(function()
+            local d = HttpService:JSONDecode(raw)
+            if d then
+                local any = false
+                for k, v in pairs(d) do if k ~= "_savedAt" and CFG[k] ~= nil and type(v) == "boolean" then CFG[k] = v; any = true end end
+                if any then log("state force-restored") end
+            end
+        end)
+    end
+end
+
+hopState.lastPickupAt = now()
+safeRun("cache", initCache); safeRun("wp", initWP)
+
+task.spawn(function() while true do task.wait(CFG.FARM_INTERVAL + jitter()); pcall(PiThub.farmTick) end end)
+task.spawn(function() while true do task.wait(CFG.SELL_INTERVAL); pcall(PiThub.sellTick) end end)
+task.spawn(function() while true do task.wait(CFG.BUY_INTERVAL); if CFG.AUTO_BUY_LUCKY then pcall(function() for _ = 1, 2 do if not buyLucky() then break end end end) end end end)
+task.spawn(function() while true do task.wait(0.6); pcall(updateESP) end end)
+
+safeRun("UI", PiThub.buildUI)
+log("v57.14 launched. ALL FREE | bypass:", bypassActive and "ACTIVE" or "INACTIVE", "| kick:", KICK_DELAY, "| hop:", CFG.HOP_EMPTY_TIMEOUT, "| region:", CFG.HOP_REGION, "| 6767.")
