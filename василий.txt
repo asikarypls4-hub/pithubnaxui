@@ -1,21 +1,36 @@
--- PiThub YBA v57.21 — BEZIER TWEEN + TAB UI
+-- PiThub YBA v57.21 — GITHUB INTEGRATED (FIXED)
 -- baby's build. 6767.
+-- VERSION: 57.21
+
+-- ============ GITHUB CONFIG (single source of truth) ============
+local GITHUB = {
+    USER    = "asikarypls4-hub",
+    REPO    = "pithubnaxui",
+    BRANCH  = "main",
+    FILE    = "василий.txt",
+    VERSION = "57.21",
+}
+local function _urlEncode(s)
+    return (s:gsub("([^%w%-%._~])", function(c)
+        return string.format("%%%02X", string.byte(c))
+    end))
+end
+local function githubRawUrl()
+    return string.format("https://raw.githubusercontent.com/%s/%s/%s/%s",
+        GITHUB.USER, GITHUB.REPO, GITHUB.BRANCH, _urlEncode(GITHUB.FILE))
+end
+local _REJOIN_URL = githubRawUrl()
 
 local function safeRun(n, fn)
     local ok, e = xpcall(fn, function(x) return tostring(x) .. "\n" .. debug.traceback() end)
     if not ok then print("[PiThub] ERR " .. n .. ": " .. e) end
     return ok
 end
-print("[PiThub] Executor:", pcall(identifyexecutor) and identifyexecutor() or "?")
-
-safeRun("wait", function()
-    local w = 0
-    while not game:IsLoaded() and w < 10 do task.wait(0.5); w = w + 0.5 end
-    task.wait(1.5)
-end)
-
-local _ISPAWN = string.char(73,116,101,109,83,112,97,119,110)
-local _REJOIN_URL = "https://raw.githubusercontent.com/asikarypls4-hub/pithubnaxui/main/%D0%B2%D0%B0%D1%81%D0%B8%D0%BB%D0%B8%D0%B9.txt"
+local function getExecName()
+    local ok, name = pcall(identifyexecutor)
+    return (ok and name) or "?"
+end
+print("[PiThub] Executor:", getExecName(), "| v" .. GITHUB.VERSION)
 
 local HttpService = game:GetService("HttpService")
 local Players = game:GetService("Players")
@@ -28,6 +43,29 @@ local VirtualInputManager = game:GetService("VirtualInputManager")
 local TeleportService = game:GetService("TeleportService")
 local Stats = game:GetService("Stats")
 local LP = Players.LocalPlayer
+
+-- ============ VERSION CHECK against github ============
+safeRun("versionCheck", function()
+    task.spawn(function()
+        local ok, raw = pcall(function() return HttpService:GetAsync(_REJOIN_URL) end)
+        if not ok or not raw then print("[PiThub] vercheck: fetch failed"); return end
+        local remoteVer = raw:match("VERSION:%s*([%d%.]+)")
+        if not remoteVer then print("[PiThub] vercheck: no marker in repo"); return end
+        _G.PiThubRemoteVersion = remoteVer
+        _G.PiThubUpdateAvailable = (remoteVer ~= GITHUB.VERSION)
+        if remoteVer == GITHUB.VERSION then
+            print("[PiThub] vercheck: up to date (v" .. remoteVer .. ")")
+        else
+            print("[PiThub] vercheck: repo is v" .. remoteVer .. " — you are v" .. GITHUB.VERSION .. " (update available)")
+        end
+    end)
+end)
+
+safeRun("wait", function()
+    local w = 0
+    while not game:IsLoaded() and w < 10 do task.wait(0.5); w = w + 0.5 end
+    task.wait(1.5)
+end)
 
 local PiThub = { CONFIG = {
     TWEEN_SPEED_BASE = 55, TWEEN_SPEED_JITTER = 20,
@@ -77,7 +115,10 @@ PiThub.ITEM_MAX_LIMITS = {
     ["Rib Cage of The Saint's Corpse"]=10, ["Ancient Scroll"]=10,
     ["Lucky Arrow"]=10, ["Lucky Stone Mask"]=999, ["Redeemed Mysterious Arrow"]=30,
 }
+PiThub.VERSION = GITHUB.VERSION
 local CFG = PiThub.CONFIG
+
+local function tlen(t) local c = 0; for _ in pairs(t) do c = c + 1 end; return c end
 
 local logHistory, logColors = {}, {}
 local function log(...)
@@ -98,7 +139,7 @@ local function log(...)
     if #logHistory > 25 then table.remove(logHistory, 1); table.remove(logColors, 1) end
 end
 
-local function now() local ok, t = pcall(tick); return ok and t or os.clock() end
+local function now() return time() end
 local function jitter() return 0.02 + math.random() * 0.06 end
 local function hj(mean, spread) return mean + (math.random() + math.random() + math.random() - 1.5) * spread end
 local function humanDelay(base) return (base or 0.5) + math.random() * 0.4 end
@@ -166,6 +207,7 @@ local function queueReload()
     pcall(function() if queue_on_teleport then queue_on_teleport(loader); ok = true end end)
     if not ok then pcall(function() if syn and syn.queue_on_teleport then syn.queue_on_teleport(loader); ok = true end end) end
     if not ok then pcall(function() if queueonteleport then queueonteleport(loader); ok = true end end) end
+    if ok then log("queueReload: armed -> github") end
     return ok
 end
 
@@ -216,28 +258,31 @@ local function collectRoots()
     return roots
 end
 local function firePressedPlay()
+    local fired = false
     pcall(function()
         if LP.Character and LP.Character:FindFirstChild("RemoteEvent") then
-            LP.Character.RemoteEvent:FireServer("PressedPlay")
+            LP.Character.RemoteEvent:FireServer("PressedPlay"); fired = true
         end
     end)
     pcall(function()
         local remotes = RS:FindFirstChild("Remotes")
         if remotes then
             local remote = remotes:FindFirstChild("RemoteEvent") or remotes:FindFirstChildOfClass("RemoteEvent")
-            if remote then remote:FireServer("PressedPlay") end
+            if remote then remote:FireServer("PressedPlay"); fired = true end
         end
     end)
+    return fired
 end
 local function deepClick(btn)
-    if firesignal then pcall(function() firesignal(btn.MouseButton1Click) end) end
+    local done = false
+    if firesignal then local ok = pcall(function() firesignal(btn.MouseButton1Click) end); if ok then done = true end end
     if getconnections then
         local ok, conns = pcall(getconnections, btn.MouseButton1Click)
-        if ok and conns then for _, c in ipairs(conns) do pcall(function() c.Function(c.Function) end) end end
+        if ok and conns then for _, c in ipairs(conns) do pcall(function() c.Function(c.Function) end); done = true end end
         local ok2, conns2 = pcall(getconnections, btn.MouseButton1Down)
         if ok2 and conns2 then for _, c in ipairs(conns2) do pcall(function() c.Function(c.Function) end) end end
     end
-    pcall(function() btn.Activated:Fire() end)
+    pcall(function() btn.Activated:Fire(); done = true end)
     local abs, sz = btn.AbsolutePosition, btn.AbsoluteSize
     if sz.X > 0 and sz.Y > 0 then
         local x, y = math.floor(abs.X + sz.X/2), math.floor(abs.Y + sz.Y/2)
@@ -248,7 +293,9 @@ local function deepClick(btn)
             task.wait(0.05)
             pcall(function() VirtualInputManager:SendTouchTapEvent(x, y) end)
         end)
+        done = true
     end
+    return done
 end
 local function autoPlayAttempt()
     if autoPlayState.done then return true end
@@ -265,7 +312,7 @@ local function autoPlayAttempt()
                 local txt = getButtonText(d)
                 for _, kw in ipairs(PLAY_KEYWORDS) do
                     if txt:find(kw, 1, true) then
-                        deepClick(d); clicked = true
+                        if deepClick(d) then clicked = true end
                         log("AUTOPLAY: clicked", d.Name)
                         break
                     end
@@ -275,7 +322,12 @@ local function autoPlayAttempt()
         end
         if clicked then break end
     end
-    if not clicked then firePressedPlay(); log("AUTOPLAY: PressedPlay sent"); clicked = true end
+    if not clicked then
+        if firePressedPlay() then
+            log("AUTOPLAY: PressedPlay sent")
+            clicked = true
+        end
+    end
     if not clicked then
         pcall(function()
             VirtualInputManager:SendMouseButtonEvent(132, 265, 0, true, game, 0)
@@ -296,7 +348,7 @@ task.spawn(function()
     end
 end)
 
--- ============ BEZIER TWEEN TELEPORT (main stealth) ============
+-- ============ BEZIER TWEEN TELEPORT ============
 local function tweenTP(targetCFrame, skipDecoy)
     local char = LP.Character
     if not char then return false end
@@ -313,28 +365,23 @@ local function tweenTP(targetCFrame, skipDecoy)
     local dir = p2 - p0
     local dist = dir.Magnitude
     if dist < 1 then return true end
-    -- perpendicular offset (horizontal) for curved path
     local perp = Vector3.new(-dir.Z, 0, dir.X)
     if perp.Magnitude < 0.1 then perp = Vector3.new(1, 0, 0) else perp = perp.Unit end
     local curveAmt = dist * (CFG.TWEEN_CURVE_MIN + math.random() * (CFG.TWEEN_CURVE_MAX - CFG.TWEEN_CURVE_MIN))
     local sign = math.random() > 0.5 and 1 or -1
     local ybob = math.random() * CFG.TWEEN_YBOB_MAX
     local p1 = p0 + dir * 0.5 + perp * curveAmt * sign + Vector3.new(0, ybob, 0)
-    -- flight time
     local speed = CFG.TWEEN_SPEED_BASE + (math.random() - 0.5) * CFG.TWEEN_SPEED_JITTER
     local duration = math.clamp(dist / math.max(speed, 10), CFG.TWEEN_MIN_TIME, CFG.TWEEN_MAX_TIME)
-    -- animate with bezier in heartbeat
-    local startT = tick()
+    local startT = now()
     local hbConn
     hbConn = RunService.Heartbeat:Connect(function()
         if not hrp or not hrp.Parent then return end
-        local elapsed = tick() - startT
+        local elapsed = now() - startT
         local t = math.clamp(elapsed / duration, 0, 1)
-        -- ease in-out
         local e
         if t < 0.5 then e = 2 * t * t
         else e = 1 - math.pow(-2 * t + 2, 2) / 2 end
-        -- quadratic bezier
         local a = (1 - e) * (1 - e)
         local b = 2 * (1 - e) * e
         local c = e * e
@@ -346,8 +393,8 @@ local function tweenTP(targetCFrame, skipDecoy)
         end)
         if t >= 1 and hbConn then hbConn:Disconnect(); hbConn = nil end
     end)
-    local waitStart = tick()
-    while hbConn and tick() - waitStart < duration + 0.3 do task.wait(0.02) end
+    local waitStart = now()
+    while hbConn and now() - waitStart < duration + 0.3 do task.wait(0.02) end
     if hbConn then hbConn:Disconnect() end
     pcall(function()
         hrp.CFrame = targetCFrame
@@ -399,7 +446,7 @@ local function initCache()
         end)
         itemContainer.DescendantRemoving:Connect(function(d) itemCache[d] = nil end)
     end, function() end)
-    log("cache:", #itemCache)
+    log("cache:", tlen(itemCache))
 end
 local waypoints = {}
 local function initWP()
@@ -419,8 +466,7 @@ local banned = {}
 local function isBanned(k) if not k then return false end local e = banned[k] if not e then return false end if now() < e then return true end banned[k] = nil return false end
 local function addBan(k)
     if k then banned[k] = now() + CFG.TARGET_RETRY_DELAY end
-    local c = 0; for _ in pairs(banned) do c = c + 1 end
-    if c > 100 then local t = now(); for kk, e in pairs(banned) do if t >= e then banned[kk] = nil end end end
+    if tlen(banned) > 100 then local t = now(); for kk, e in pairs(banned) do if t >= e then banned[kk] = nil end end end
 end
 local function cleanupBans() local t = now() for k, e in pairs(banned) do if t >= e then banned[k] = nil end end end
 local function prio(n) if not n then return 1 end for k, v in pairs(CFG.ITEM_PRIORITY) do if n:find(k, 1, true) then return v end end return 1 end
@@ -523,9 +569,9 @@ local bypassActive = bypassFlags.returner or bypassFlags.magnitude or bypassFlag
 log("BYPASS:", bypassActive and "ACTIVE" or "INACTIVE", "| R:", bypassFlags.returner and "OK" or "-", "M:", bypassFlags.magnitude and "OK" or "-", "F:", bypassFlags.functions and "OK" or "-")
 
 _G.PiHubState = "idle"; _G.PiHubStateTime = 0
-local function setState(s) _G.PiHubState = s; _G.PiHubStateTime = tick() end
+local function setState(s) _G.PiHubState = s; _G.PiHubStateTime = now() end
 local function getState()
-    if _G.PiHubState ~= "idle" and tick() - _G.PiHubStateTime > 40 then _G.PiHubState = "idle" end
+    if _G.PiHubState ~= "idle" and now() - _G.PiHubStateTime > 40 then _G.PiHubState = "idle" end
     return _G.PiHubState
 end
 local function tryEnter(s) if getState() ~= "idle" then return false end setState(s); return true end
@@ -571,16 +617,16 @@ local function merchantRemote()
 end
 local _mCache, _mCacheT = nil, 0
 local function merchantPrompt()
-    if _mCache and _mCache.Parent and tick() - _mCacheT < 5 then return _mCache end
+    if _mCache and _mCache.Parent and now() - _mCacheT < 5 then return _mCache end
     local d = workspace:FindFirstChild("Dialogues")
     if d then
         local n = d:FindFirstChild("ShiftPlox, The Travelling Merchant")
-        if n then local p = n:FindFirstChild("ProximityPrompt") or n:FindFirstChildWhichIsA("ProximityPrompt", true); if p then _mCache = p; _mCacheT = tick(); return p end end
+        if n then local p = n:FindFirstChild("ProximityPrompt") or n:FindFirstChildWhichIsA("ProximityPrompt", true); if p then _mCache = p; _mCacheT = now(); return p end end
     end
     for _, x in ipairs(workspace:GetDescendants()) do
         if x:IsA("ProximityPrompt") then
             local pn = (x.Parent and x.Parent.Name or ""):lower()
-            if pn:find("shiftplox") or pn:find("merchant") then _mCache = x; _mCacheT = tick(); return x end
+            if pn:find("shiftplox") or pn:find("merchant") then _mCache = x; _mCacheT = now(); return x end
         end
     end
 end
@@ -657,6 +703,9 @@ function PiThub.sellTick()
     leaveState("selling")
 end
 
+-- ============ HOP STATE (declared before farmTick) ============
+local hopState = { lastPickupAt = now(), emptySince = nil, hopInProgress = false, hopCount = 0 }
+
 -- ============ FARM (stealth bezier) ============
 local wpIdx = 1
 function PiThub.farmTick()
@@ -704,7 +753,6 @@ function PiThub.farmTick()
 end
 
 -- ============ HOP / ESP ============
-local hopState = { lastPickupAt = now(), emptySince = nil, hopInProgress = false, hopCount = 0 }
 local function fetchServerList()
     local url = string.format("https://games.roblox.com/v1/games/%d/servers/Public?sortOrder=Asc&limit=100&excludeFullGames=false", game.PlaceId)
     local ok, raw = pcall(function() return HttpService:GetAsync(url) end)
@@ -815,14 +863,14 @@ local function updateESP()
     end
 end
 
--- ============ UI v57.21 — TAB SYSTEM ============
+-- ============ UI v57.21 — TAB SYSTEM (VISUAL UPGRADE) ============
 local ui = {
-    frame = nil, statLabel = nil, footLabel = nil,
+    frame = nil, shadow = nil, statLabel = nil, footLabel = nil,
     consoleLines = {}, consoleColors = {},
     dragStart = nil, startPos = nil, dragging = false,
     sellFill = nil, bypassIndicators = {},
     currentTab = "farm", tabs = {}, contents = {},
-    toggleWidgets = {}, -- for reflect after load
+    logoGrad = nil, pitRing = nil, reloadBtn = nil,
 }
 
 local COLORS = {
@@ -831,6 +879,7 @@ local COLORS = {
     bg_light = Color3.fromRGB(36, 30, 56),
     accent = Color3.fromRGB(140, 100, 240),
     accent_bright = Color3.fromRGB(180, 140, 255),
+    accent_deep = Color3.fromRGB(90, 60, 160),
     text = Color3.fromRGB(245, 243, 255),
     text_dim = Color3.fromRGB(150, 140, 180),
     ok = Color3.fromRGB(100, 220, 140),
@@ -838,7 +887,11 @@ local COLORS = {
     err = Color3.fromRGB(255, 100, 100),
     info = Color3.fromRGB(100, 180, 255),
     gold = Color3.fromRGB(255, 215, 0),
+    shadow = Color3.fromRGB(0, 0, 0),
+    update = Color3.fromRGB(140, 70, 30),
 }
+
+local function c3rgb(c) return math.floor(c.R * 255), math.floor(c.G * 255), math.floor(c.B * 255) end
 
 local function glass(p, sz, pos, r, trans)
     local f = Instance.new("Frame"); f.Size = sz; f.Position = pos
@@ -856,7 +909,6 @@ function PiThub.buildUI()
     local pg = LP:WaitForChild("PlayerGui", 10); if not pg then return end
     local gui = Instance.new("ScreenGui"); gui.Name = "PiThubYBA"; gui.ResetOnSpawn = false; gui.IgnoreGuiInset = true; gui.DisplayOrder = 999; gui.Parent = pg
 
-    -- PIT toggle button
     local pit = Instance.new("Frame")
     pit.Size = UDim2.new(0, 54, 0, 54); pit.Position = UDim2.new(0, 14, 0.5, -27)
     pit.BackgroundColor3 = Color3.fromRGB(55, 30, 100); pit.BorderSizePixel = 0; pit.Parent = gui
@@ -867,17 +919,34 @@ function PiThub.buildUI()
     pgGrad.Rotation = 90
     local ptxt = Instance.new("TextLabel"); ptxt.Text = "PIT"; ptxt.Size = UDim2.new(1,0,1,0); ptxt.BackgroundTransparency = 1
     ptxt.TextColor3 = COLORS.accent_bright; ptxt.Font = Enum.Font.GothamBlack; ptxt.TextSize = 18; ptxt.Parent = pit
+    ui.pitRing = pgl
 
-    -- main window
+    task.spawn(function()
+        local up = true
+        while ui.pitRing and ui.pitRing.Parent do
+            local tgt = up and 0.3 or 0.75
+            TweenService:Create(ui.pitRing, TweenInfo.new(1.4, Enum.EasingStyle.Sine, Enum.EasingDirection.InOut), { Transparency = tgt }):Play()
+            up = not up
+            task.wait(1.5)
+        end
+    end)
+
     local vp = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(400, 700)
     local frameW = math.clamp(vp.X - 40, 300, 400)
     local frameH = math.clamp(vp.Y - 140, 420, 540)
+
+    local shadow = glass(gui, UDim2.new(0, frameW + 8, 0, frameH + 8), UDim2.new(0.5, -frameW/2 - 4, 0.5, -frameH/2 - 2), 18, 0.55)
+    shadow.BackgroundColor3 = Color3.fromRGB(0, 0, 0); shadow.BackgroundTransparency = 0.55
+    local sGrad = shadow:FindFirstChildOfClass("UIGradient"); if sGrad then sGrad:Destroy() end
+    local sStroke = shadow:FindFirstChildOfClass("UIStroke"); if sStroke then sStroke:Destroy() end
+    shadow.Visible = false
+    ui.shadow = shadow
+
     local frame = glass(gui, UDim2.new(0, frameW, 0, frameH), UDim2.new(0.5, -frameW/2, 0.5, -frameH/2), 16, 0.05)
     frame.Visible = false; frame.Active = true
     ui.frame = frame
     ui.frameW, ui.frameH = frameW, frameH
 
-    -- header
     local header = Instance.new("Frame"); header.Size = UDim2.new(1, 0, 0, 74); header.BackgroundTransparency = 1; header.Parent = frame
     header.Active = true
 
@@ -892,22 +961,31 @@ function PiThub.buildUI()
         ColorSequenceKeypoint.new(1, Color3.fromRGB(120, 80, 220)),
     })
     lGrad.Rotation = 90
+    ui.logoGrad = lGrad
 
-    local version = Instance.new("TextLabel"); version.Text = "v57.21"
+    task.spawn(function()
+        local rot = 0
+        while ui.logoGrad and ui.logoGrad.Parent do
+            rot = (rot + 1) % 360
+            ui.logoGrad.Rotation = rot
+            task.wait(0.03)
+        end
+    end)
+
+    local version = Instance.new("TextLabel"); version.Text = "v" .. PiThub.VERSION
     version.Size = UDim2.new(0, 60, 0, 12); version.Position = UDim2.new(0, 122, 0, 15)
     version.BackgroundTransparency = 1; version.TextColor3 = COLORS.gold
     version.Font = Enum.Font.GothamBold; version.TextSize = 10; version.TextXAlignment = Enum.TextXAlignment.Left; version.Parent = header
 
-    -- stat bar
     local statBar = Instance.new("Frame"); statBar.Size = UDim2.new(1, -20, 0, 24); statBar.Position = UDim2.new(0, 10, 0, 40)
     statBar.BackgroundTransparency = 1; statBar.Parent = header
     local statLabel = Instance.new("TextLabel"); statLabel.Text = "loading..."
     statLabel.Size = UDim2.new(1, 0, 1, 0); statLabel.BackgroundTransparency = 1
     statLabel.TextColor3 = COLORS.ok; statLabel.Font = Enum.Font.GothamBold
-    statLabel.TextSize = 10; statLabel.TextXAlignment = Enum.TextXAlignment.Left; statLabel.Parent = statBar
+    statLabel.TextSize = 10; statLabel.TextXAlignment = Enum.TextXAlignment.Left
+    statLabel.RichText = true; statLabel.Parent = statBar
     ui.statLabel = statLabel
 
-    -- header buttons
     local function makeBtn(txt, col, pos, size, onClick)
         local b = Instance.new("TextButton"); b.Size = size or UDim2.new(0, 26, 0, 26); b.Position = pos
         b.BackgroundColor3 = col; b.BorderSizePixel = 0
@@ -915,7 +993,7 @@ function PiThub.buildUI()
         b.Font = Enum.Font.GothamBold; b.Parent = header
         Instance.new("UICorner", b).CornerRadius = UDim.new(0, 6)
         b.MouseButton1Click:Connect(onClick)
-        b.MouseEnter:Connect(function() b.BackgroundColor3 = col:Lerp(Color3.new(1,1,1), 0.15) end)
+        b.MouseEnter:Connect(function() b.BackgroundColor3 = col:Lerp(Color3.new(1,1,1), 0.18) end)
         b.MouseLeave:Connect(function() b.BackgroundColor3 = col end)
         return b
     end
@@ -930,17 +1008,20 @@ function PiThub.buildUI()
         end)
     end)
 
-    makeBtn("↻", Color3.fromRGB(60, 45, 100), UDim2.new(1, -66, 0, 8), UDim2.new(0, 26, 0, 26), function()
+    local reloadBtn = makeBtn("↻", Color3.fromRGB(60, 45, 100), UDim2.new(1, -66, 0, 8), UDim2.new(0, 26, 0, 26), function()
         saveState(); queueReload()
         pcall(function() TeleportService:Teleport(game.PlaceId, LP) end)
     end)
+    ui.reloadBtn = reloadBtn
+    if _G.PiThubUpdateAvailable then
+        reloadBtn.BackgroundColor3 = COLORS.update
+    end
 
     local close = makeBtn("×", Color3.fromRGB(90, 30, 40), UDim2.new(1, -36, 0, 8), UDim2.new(0, 26, 0, 26), function()
-        frame.Visible = false; saveState()
+        frame.Visible = false; if shadow then shadow.Visible = false end; saveState()
     end)
     close.TextColor3 = Color3.fromRGB(255, 150, 150); close.TextSize = 22
 
-    -- TAB BAR
     local tabBar = Instance.new("Frame"); tabBar.Size = UDim2.new(1, -20, 0, 26); tabBar.Position = UDim2.new(0, 10, 0, 74)
     tabBar.BackgroundColor3 = COLORS.bg_dark; tabBar.BackgroundTransparency = 0.4; tabBar.BorderSizePixel = 0; tabBar.Parent = frame
     Instance.new("UICorner", tabBar).CornerRadius = UDim.new(0, 8)
@@ -950,12 +1031,10 @@ function PiThub.buildUI()
 
     local TABS = { {key="farm", label="FARM", icon="🌾"}, {key="extras", label="EXTRAS", icon="⚡"}, {key="config", label="CONFIG", icon="⚙"} }
 
-    -- content area
     local contentArea = Instance.new("Frame")
     contentArea.Size = UDim2.new(1, -20, 1, -172); contentArea.Position = UDim2.new(0, 10, 0, 106)
     contentArea.BackgroundTransparency = 1; contentArea.Parent = frame
 
-    -- toggle function
     local function buildToggle(parent, txt, desc, get, set, col, order)
         col = col or COLORS.accent
         local row = glass(parent, UDim2.new(1, -8, 0, 48), UDim2.new(0, 0, 0, 0), 10, 0.4)
@@ -967,280 +1046,4 @@ function PiThub.buildUI()
         local s = Instance.new("TextLabel"); s.Text = desc
         s.Size = UDim2.new(1, -72, 0, 13); s.Position = UDim2.new(0, 14, 0, 26)
         s.BackgroundTransparency = 1; s.TextColor3 = COLORS.text_dim
-        s.Font = Enum.Font.Gotham; s.TextSize = 9; s.TextXAlignment = Enum.TextXAlignment.Left; s.Parent = row
-        local sw = Instance.new("Frame"); sw.Size = UDim2.new(0, 44, 0, 24); sw.Position = UDim2.new(1, -54, 0.5, -12)
-        sw.BackgroundColor3 = Color3.fromRGB(42, 38, 60); sw.BorderSizePixel = 0; sw.Parent = row
-        Instance.new("UICorner", sw).CornerRadius = UDim.new(1, 0)
-        local kn = Instance.new("Frame"); kn.Size = UDim2.new(0, 18, 0, 18); kn.Position = UDim2.new(0, 3, 0.5, -9)
-        kn.BackgroundColor3 = Color3.fromRGB(210, 205, 230); kn.BorderSizePixel = 0; kn.Parent = sw
-        Instance.new("UICorner", kn).CornerRadius = UDim.new(1, 0)
-        local function ref(animate)
-            local on = get()
-            local bgT = on and col or Color3.fromRGB(42, 38, 60)
-            local posT = on and UDim2.new(1, -21, 0.5, -9) or UDim2.new(0, 3, 0.5, -9)
-            if animate then
-                TweenService:Create(sw, TweenInfo.new(0.15), { BackgroundColor3 = bgT }):Play()
-                TweenService:Create(kn, TweenInfo.new(0.15), { Position = posT }):Play()
-            else
-                sw.BackgroundColor3 = bgT; kn.Position = posT
-            end
-        end
-        local b = Instance.new("TextButton"); b.Size = UDim2.new(1,0,1,0); b.BackgroundTransparency = 1; b.Text = ""; b.Parent = row
-        b.MouseButton1Click:Connect(function() set(not get()); ref(true); saveState() end)
-        b.MouseEnter:Connect(function() TweenService:Create(row, TweenInfo.new(0.1), { BackgroundTransparency = 0.25 }):Play() end)
-        b.MouseLeave:Connect(function() TweenService:Create(row, TweenInfo.new(0.1), { BackgroundTransparency = 0.4 }):Play() end)
-        ref(false)
-        return {ref = ref}
-    end
-
-    -- build scroll per tab
-    local function buildScrollTab(parent, tabKey)
-        local scroll = Instance.new("ScrollingFrame")
-        scroll.Size = UDim2.new(1, 0, 1, 0); scroll.Position = UDim2.new(0, 0, 0, 0)
-        scroll.BackgroundTransparency = 1; scroll.BorderSizePixel = 0
-        scroll.ScrollBarThickness = 4; scroll.ScrollBarImageColor3 = COLORS.accent_bright
-        scroll.CanvasSize = UDim2.new(0, 0, 0, 0); scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
-        scroll.ScrollingDirection = Enum.ScrollingDirection.Y; scroll.Parent = parent
-        scroll.Visible = (tabKey == ui.currentTab)
-        local layout = Instance.new("UIListLayout", scroll); layout.Padding = UDim.new(0, 6); layout.SortOrder = Enum.SortOrder.LayoutOrder
-        ui.contents[tabKey] = scroll
-        return scroll
-    end
-
-    -- FARM tab
-    local farmScroll = buildScrollTab(contentArea, "farm")
-    buildToggle(farmScroll, "Auto Farm", "bezier tween · safezone decoy", function() return CFG.AUTO_FARM end, function(v) CFG.AUTO_FARM = v end, COLORS.accent, 1)
-    buildToggle(farmScroll, "Auto Sell", "max limits · human pace", function() return CFG.AUTO_SELL end, function(v) CFG.AUTO_SELL = v end, COLORS.info, 2)
-    buildToggle(farmScroll, "Auto Buy Lucky", "75k · max " .. CFG.LUCKY_ARROW_MAX, function() return CFG.AUTO_BUY_LUCKY end, function(v) CFG.AUTO_BUY_LUCKY = v end, COLORS.gold, 3)
-
-    -- EXTRAS tab
-    local extrasScroll = buildScrollTab(contentArea, "extras")
-    buildToggle(extrasScroll, "ESP", "gold=coin · purple=rare", function() return CFG.ESP_ENABLED end, function(v) CFG.ESP_ENABLED = v end, COLORS.warn, 1)
-    buildToggle(extrasScroll, "Server Hop", "empty 20s · Germany low ping", function() return CFG.SERVER_HOP_ENABLED end, function(v) CFG.SERVER_HOP_ENABLED = v end, COLORS.warn, 2)
-    buildToggle(extrasScroll, "Auto Skip Menu", "smart click · PressedPlay", function() return CFG.AUTO_SKIP_MENU end, function(v) CFG.AUTO_SKIP_MENU = v end, COLORS.info, 3)
-
-    -- CONFIG tab
-    local cfgScroll = buildScrollTab(contentArea, "config")
-    buildToggle(cfgScroll, "Auto Rejoin", "kick → 20s → teleport", function() return CFG.AUTO_REJOIN end, function(v) CFG.AUTO_REJOIN = v end, COLORS.ok, 1)
-    buildToggle(cfgScroll, "State Persist", "save toggles between sessions", function() return CFG.STATE_PERSIST end, function(v) CFG.STATE_PERSIST = v end, COLORS.accent_bright, 2)
-    buildToggle(cfgScroll, "Auto Execute", "force farm ON at load", function() return CFG.AUTO_EXECUTE end, function(v) CFG.AUTO_EXECUTE = v end, COLORS.err, 3)
-
-    -- build tabs
-    for i, tab in ipairs(TABS) do
-        local tb = Instance.new("TextButton")
-        tb.Size = UDim2.new(1 / #TABS, -4, 1, -2); tb.Position = UDim2.new(0, 0, 0, 0)
-        tb.BackgroundColor3 = COLORS.bg_mid; tb.BackgroundTransparency = 0.3; tb.BorderSizePixel = 0
-        tb.Text = ""; tb.Parent = tabBar
-        Instance.new("UICorner", tb).CornerRadius = UDim.new(0, 6)
-        local lbl = Instance.new("TextLabel"); lbl.Text = tab.icon .. " " .. tab.label
-        lbl.Size = UDim2.new(1, 0, 1, 0); lbl.BackgroundTransparency = 1
-        lbl.TextColor3 = COLORS.text_dim; lbl.Font = Enum.Font.GothamBold; lbl.TextSize = 10
-        lbl.TextXAlignment = Enum.TextXAlignment.Center; lbl.Parent = tb
-        ui.tabs[tab.key] = { btn = tb, lbl = lbl }
-        tb.MouseButton1Click:Connect(function()
-            for k, t in pairs(ui.tabs) do
-                t.btn.BackgroundColor3 = COLORS.bg_mid
-                t.lbl.TextColor3 = COLORS.text_dim
-                if ui.contents[k] then ui.contents[k].Visible = false end
-            end
-            tb.BackgroundColor3 = COLORS.accent
-            lbl.TextColor3 = COLORS.text
-            if ui.contents[tab.key] then ui.contents[tab.key].Visible = true end
-            ui.currentTab = tab.key
-        end)
-    end
-    -- init farm tab active
-    ui.tabs.farm.btn.BackgroundColor3 = COLORS.accent
-    ui.tabs.farm.lbl.TextColor3 = COLORS.text
-
-    -- sell progress
-    local sellBar = Instance.new("Frame"); sellBar.Size = UDim2.new(1, -20, 0, 6); sellBar.Position = UDim2.new(0, 10, 1, -64)
-    sellBar.BackgroundColor3 = Color3.fromRGB(30, 26, 45); sellBar.BorderSizePixel = 0; sellBar.Parent = frame
-    Instance.new("UICorner", sellBar).CornerRadius = UDim.new(1, 0)
-    local sellFill = Instance.new("Frame"); sellFill.Size = UDim2.new(0, 0, 1, 0); sellFill.BackgroundColor3 = COLORS.info
-    sellFill.BorderSizePixel = 0; sellFill.Parent = sellBar
-    Instance.new("UICorner", sellFill).CornerRadius = UDim.new(1, 0)
-    ui.sellFill = sellFill
-
-    -- footer
-    local footBar = Instance.new("Frame"); footBar.Size = UDim2.new(1, -20, 0, 16); footBar.Position = UDim2.new(0, 10, 1, -52)
-    footBar.BackgroundTransparency = 1; footBar.Parent = frame
-    local footLabel = Instance.new("TextLabel"); footLabel.Text = "items 0 · cache 0"
-    footLabel.Size = UDim2.new(1, -70, 1, 0); footLabel.BackgroundTransparency = 1
-    footLabel.TextColor3 = COLORS.text_dim; footLabel.Font = Enum.Font.GothamBold
-    footLabel.TextSize = 9; footLabel.TextXAlignment = Enum.TextXAlignment.Left; footLabel.Parent = footBar
-    ui.footLabel = footLabel
-
-    local indFrame = Instance.new("Frame"); indFrame.Size = UDim2.new(0, 60, 0, 16); indFrame.Position = UDim2.new(1, -66, 0, 0)
-    indFrame.BackgroundTransparency = 1; indFrame.Parent = footBar
-    local indLayout = Instance.new("UIListLayout", indFrame); indLayout.FillDirection = Enum.FillDirection.Horizontal; indLayout.Padding = UDim.new(0, 3)
-    for _, key in ipairs({"returner","magnitude","functions"}) do
-        local lbl = Instance.new("TextLabel"); lbl.Text = string.upper(key:sub(1,1))
-        lbl.Size = UDim2.new(0, 16, 0, 16); lbl.BackgroundColor3 = Color3.fromRGB(30, 26, 45); lbl.BorderSizePixel = 0
-        lbl.TextColor3 = Color3.fromRGB(100, 100, 100); lbl.Font = Enum.Font.GothamBlack; lbl.TextSize = 10
-        lbl.Parent = indFrame
-        Instance.new("UICorner", lbl).CornerRadius = UDim.new(0, 3)
-        ui.bypassIndicators[key] = lbl
-    end
-
-    -- console
-    local console = Instance.new("Frame"); console.Size = UDim2.new(1, -20, 0, 40); console.Position = UDim2.new(0, 10, 1, -38)
-    console.BackgroundColor3 = COLORS.bg_dark; console.BackgroundTransparency = 0.3; console.BorderSizePixel = 0; console.Parent = frame
-    Instance.new("UICorner", console).CornerRadius = UDim.new(0, 6)
-    local cStroke = Instance.new("UIStroke", console); cStroke.Color = COLORS.accent; cStroke.Thickness = 1; cStroke.Transparency = 0.65
-    for i = 1, 2 do
-        local lbl = Instance.new("TextLabel")
-        lbl.Size = UDim2.new(1, -10, 0, 16); lbl.Position = UDim2.new(0, 6, 0, 3 + (i-1)*17)
-        lbl.BackgroundTransparency = 1; lbl.TextColor3 = COLORS.info
-        lbl.Font = Enum.Font.Code; lbl.TextSize = 9; lbl.TextXAlignment = Enum.TextXAlignment.Left
-        lbl.TextTruncate = Enum.TextTruncate.AtEnd; lbl.Text = ""; lbl.Parent = console
-        ui.consoleLines[i] = lbl
-    end
-
-    -- drag
-    header.InputBegan:Connect(function(inp)
-        if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
-            ui.dragging = true; ui.dragStart = inp.Position; ui.startPos = frame.Position
-        end
-    end)
-    UIS.InputChanged:Connect(function(inp)
-        if ui.dragging and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
-            local delta = inp.Position - ui.dragStart
-            frame.Position = UDim2.new(ui.startPos.X.Scale, ui.startPos.X.Offset + delta.X, ui.startPos.Y.Scale, ui.startPos.Y.Offset + delta.Y)
-        end
-    end)
-    UIS.InputEnded:Connect(function(inp)
-        if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
-            ui.dragging = false
-        end
-    end)
-
-    local function openUI()
-        frame.Visible = true
-        frame.Position = UDim2.new(0.5, -frameW/2, 1.2, 100)
-        TweenService:Create(frame, TweenInfo.new(0.28, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Position = UDim2.new(0.5, -frameW/2, 0.5, -frameH/2) }):Play()
-    end
-    local function closeUI()
-        TweenService:Create(frame, TweenInfo.new(0.2, Enum.EasingStyle.Quad, Enum.EasingDirection.In), { Position = UDim2.new(0.5, -frameW/2, 1.2, 100) }):Play()
-        task.delay(0.22, function() frame.Visible = false; frame.Position = UDim2.new(0.5, -frameW/2, 0.5, -frameH/2); saveState() end)
-    end
-
-    pit.InputBegan:Connect(function(i)
-        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-            if frame.Visible then closeUI() else openUI() end
-        end
-    end)
-
-    -- stats loop
-    task.spawn(function()
-        local frameCount = 0; local lastCheck = tick()
-        RunService.RenderStepped:Connect(function() frameCount = frameCount + 1 end)
-        while true do
-            task.wait(0.5)
-            local t = tick()
-            local fps = math.floor(frameCount / math.max(t - lastCheck, 0.001))
-            frameCount = 0; lastCheck = t
-            local ping = 0
-            pcall(function()
-                local p = Stats.Network.ServerStatsItem["Data Ping"]
-                if p then ping = math.floor(p:GetValue()) end
-            end)
-            local money = 0
-            pcall(function() if LP:FindFirstChild("PlayerGui") then money = math.floor(getMoney()) end end)
-            local items = #backpack()
-            local cache = #itemCache
-            local state = getState()
-            if ui.statLabel and ui.statLabel.Parent then
-                ui.statLabel.Text = string.format("$%s  ·  FPS %d  ·  %dms  ·  %s", tostring(money), fps, ping, state)
-            end
-            if ui.footLabel and ui.footLabel.Parent then
-                ui.footLabel.Text = string.format("items %d · cache %d · kicks %d", items, cache, kickCount)
-            end
-            for key, lbl in pairs(ui.bypassIndicators) do
-                if lbl.Parent then
-                    local active = bypassFlags[key] == true
-                    lbl.TextColor3 = active and COLORS.ok or Color3.fromRGB(80, 80, 80)
-                    lbl.BackgroundColor3 = active and Color3.fromRGB(30, 60, 40) or Color3.fromRGB(30, 26, 45)
-                end
-            end
-            local maxFrac = 0; local byType = {}
-            for _, it in ipairs(backpack()) do
-                if CFG.SELL_ITEMS[it.Name] and not CFG.KEEP_ITEMS[it.Name] then
-                    byType[it.Name] = (byType[it.Name] or 0) + 1
-                end
-            end
-            for nm, c in pairs(byType) do
-                local mx = PiThub.ITEM_MAX_LIMITS[nm]
-                if mx and mx > 0 then local frac = c / mx; if frac > maxFrac then maxFrac = frac end end
-            end
-            if ui.sellFill and ui.sellFill.Parent then
-                ui.sellFill.Size = UDim2.new(math.min(maxFrac, 1), 0, 1, 0)
-                ui.sellFill.BackgroundColor3 = maxFrac >= 1 and COLORS.ok or COLORS.info
-            end
-            for i = 1, 2 do
-                local idx = #logHistory - (2 - i)
-                if ui.consoleLines[i] and ui.consoleLines[i].Parent then
-                    local entry = logHistory[idx]; local col = logColors[idx]
-                    if entry then
-                        ui.consoleLines[i].Text = "[" .. timestamp() .. "] " .. entry:sub(1, 46)
-                        ui.consoleLines[i].TextColor3 = col == "ok" and COLORS.ok or col == "warn" and COLORS.warn or col == "err" and COLORS.err or COLORS.info
-                    else
-                        ui.consoleLines[i].Text = ""
-                    end
-                end
-            end
-        end
-    end)
-
-    log("UI ready")
-end
-
--- ============ START ============
-pcall(function() LP.Idled:Connect(function() if CFG.ANTI_AFK then pcall(function() VirtualUser:ClickButton2(Vector2.new()) end) end end) end)
-if CFG.AUTO_RECONNECT then
-    pcall(function()
-        LP.OnTeleport:Connect(function(s)
-            if s == Enum.TeleportState.Failed then pcall(function() TeleportService:Teleport(game.PlaceId, LP) end) end
-        end)
-    end)
-end
-
-loadState()
-if CFG.AUTO_EXECUTE then CFG.AUTO_FARM = true; CFG.AUTO_SELL = true; log("AUTO_EXECUTE: farm/sell forced ON") end
-
-local function forceSave()
-    if not CFG.STATE_PERSIST or not canPersist() then return end
-    local data = {}
-    for k, v in pairs(CFG) do if type(v) == "boolean" then data[k] = v end end
-    data._savedAt = os.time()
-    pcall(function() writefile(STATE_FILE, HttpService:JSONEncode(data)) end)
-end
-pcall(function() game:BindToClose(function() forceSave() end) end)
-pcall(function() LP.AncestryChanged:Connect(function(_, parent) if not parent then forceSave() end end) end)
-
-if canPersist() and isfile(STATE_FILE) then
-    local ok, raw = pcall(readfile, STATE_FILE)
-    if ok and raw and raw ~= "" then
-        pcall(function()
-            local d = HttpService:JSONDecode(raw)
-            if d then
-                local any = false
-                for k, v in pairs(d) do
-                    if k ~= "_savedAt" and CFG[k] ~= nil and type(v) == "boolean" then CFG[k] = v; any = true end
-                end
-                if any then log("state force-restored") end
-            end
-        end)
-    end
-end
-
-hopState.lastPickupAt = now()
-safeRun("cache", initCache); safeRun("wp", initWP)
-
-task.spawn(function() while true do task.wait(CFG.FARM_INTERVAL + jitter()); pcall(PiThub.farmTick) end end)
-task.spawn(function() while true do task.wait(CFG.SELL_INTERVAL + jitter()); pcall(PiThub.sellTick) end end)
-task.spawn(function() while true do task.wait(CFG.BUY_INTERVAL + jitter()); if CFG.AUTO_BUY_LUCKY then pcall(function() for _ = 1, 2 do if not buyLucky() then break end end end) end end end)
-task.spawn(function() while true do task.wait(0.6); pcall(updateESP) end end)
-
-safeRun("UI", PiThub.buildUI)
-log("v57.21 launched. BEZIER | BYPASS:", bypassActive and "OK" or "OFF", "| 6767.")
+        s.Font = Enum.Font.Gotham;
